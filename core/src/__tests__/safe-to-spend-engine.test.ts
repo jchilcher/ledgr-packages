@@ -1,6 +1,15 @@
 import { calculateSafeToSpend } from '../engines/safe-to-spend-engine'
 
 describe('SafeToSpendEngine', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+    jest.setSystemTime(new Date(2026, 0, 15, 12, 0, 0)) // Jan 15, 2026 noon – always mid-month
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
   describe('calculateSafeToSpend', () => {
     it('should calculate safe amount after bills, savings, and budget', () => {
       const now = new Date()
