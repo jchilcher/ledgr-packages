@@ -11,12 +11,21 @@ import {
   EnhancedCashFlowForecast,
   EnhancedProjectedTransaction,
   CategoryTrendProjection,
+  SpendingModel,
 } from '../types';
 import {
   forecastAllCategoriesLongTerm,
   selectGranularity,
+  calculateConfidenceDecay,
   LongTermCategoryForecast,
 } from './enhanced-forecast-engine';
+import {
+  addRecurringInterval,
+  calculateSpendingBaseline,
+  SpendingBaseline,
+} from './spending-baseline-engine';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface ProjectedTransaction {
   date: Date;
@@ -47,35 +56,37 @@ export interface CashFlowForecast {
 }
 
 /**
- * Calculate the next occurrence date based on frequency
- * Uses setUTC* methods to preserve the original time component,
- * avoiding off-by-one display errors from UTC midnight → local timezone conversion.
+ * Calculate the next occurrence date based on frequency.
+ * Uses UTC arithmetic to preserve the original time component, and clamps
+ * month-based frequencies to the end of the month (Jan 31 -> Feb 28/29).
  */
 export function calculateNextOccurrence(currentDate: Date, frequency: RecurringFrequency): Date {
-  const result = new Date(currentDate.getTime());
+  return addRecurringInterval(currentDate, frequency, 1);
+}
 
-  switch (frequency) {
-    case 'daily':
-      result.setUTCDate(result.getUTCDate() + 1);
-      break;
-    case 'weekly':
-      result.setUTCDate(result.getUTCDate() + 7);
-      break;
-    case 'biweekly':
-      result.setUTCDate(result.getUTCDate() + 14);
-      break;
-    case 'monthly':
-      result.setUTCMonth(result.getUTCMonth() + 1);
-      break;
-    case 'quarterly':
-      result.setUTCMonth(result.getUTCMonth() + 3);
-      break;
-    case 'yearly':
-      result.setUTCFullYear(result.getUTCFullYear() + 1);
-      break;
+/**
+ * Occurrence dates of a schedule within [startDate, endDate].
+ * Offsets are computed from the anchor (not iteratively), so month-end
+ * schedules don't drift (31st -> 28th -> 28th ...).
+ */
+function scheduleOccurrences(
+  anchor: Date,
+  frequency: RecurringFrequency,
+  startDate: Date,
+  endDate: Date,
+  scheduleEnd?: Date | null
+): Date[] {
+  const dates: Date[] = [];
+  const first = new Date(anchor);
+  if (isNaN(first.getTime())) return dates;
+  const last = scheduleEnd ? new Date(scheduleEnd) : null;
+  for (let n = 0; n < 100000; n++) {
+    const occ = addRecurringInterval(first, frequency, n);
+    if (occ > endDate) break;
+    if (last && occ > last) break;
+    if (occ >= startDate) dates.push(occ);
   }
-
-  return result;
+  return dates;
 }
 
 /**
@@ -89,28 +100,16 @@ export function projectRecurringTransactions(
   const projectedTransactions: ProjectedTransaction[] = [];
 
   for (const recurring of recurringTransactions) {
-    let currentOccurrence = new Date(recurring.nextOccurrence);
-
-    // Project all occurrences within the date range
-    while (currentOccurrence <= endDate) {
-      // Check if we've passed the recurring transaction's end date
-      if (recurring.endDate && currentOccurrence > recurring.endDate) {
-        break;
-      }
-
-      // Only include if within start date
-      if (currentOccurrence >= startDate) {
-        projectedTransactions.push({
-          date: new Date(currentOccurrence),
-          description: recurring.description,
-          amount: recurring.amount,
-          categoryId: recurring.categoryId || null,
-          source: 'recurring',
-        });
-      }
-
-      // Calculate next occurrence
-      currentOccurrence = calculateNextOccurrence(currentOccurrence, recurring.frequency);
+    for (const date of scheduleOccurrences(
+      recurring.nextOccurrence, recurring.frequency, startDate, endDate, recurring.endDate
+    )) {
+      projectedTransactions.push({
+        date,
+        description: recurring.description,
+        amount: recurring.amount,
+        categoryId: recurring.categoryId || null,
+        source: 'recurring',
+      });
     }
   }
 
@@ -221,25 +220,17 @@ export function projectRecurringItems(
   for (const item of recurringItems) {
     if (!item.isActive) continue;
 
-    let currentOccurrence = new Date(item.nextOccurrence);
-
-    while (currentOccurrence <= endDate) {
-      if (item.endDate && currentOccurrence > item.endDate) {
-        break;
-      }
-
-      if (currentOccurrence >= startDate) {
-        projectedTransactions.push({
-          date: new Date(currentOccurrence),
-          description: item.description,
-          amount: item.amount,
-          categoryId: item.categoryId || null,
-          source: 'recurring',
-          confidence: 1.0,
-        });
-      }
-
-      currentOccurrence = calculateNextOccurrence(currentOccurrence, item.frequency);
+    for (const date of scheduleOccurrences(
+      item.nextOccurrence, item.frequency, startDate, endDate, item.endDate
+    )) {
+      projectedTransactions.push({
+        date,
+        description: item.description,
+        amount: item.amount,
+        categoryId: item.categoryId || null,
+        source: 'recurring',
+        confidence: 1.0,
+      });
     }
   }
 
@@ -254,7 +245,7 @@ export function projectRecurringItems(
 export function mergeRecurringAndTrends(
   recurringTransactions: EnhancedProjectedTransaction[],
   categoryForecasts: LongTermCategoryForecast[],
-  granularity: ForecastGranularity
+  _granularity: ForecastGranularity
 ): EnhancedProjectedTransaction[] {
   const merged: EnhancedProjectedTransaction[] = [...recurringTransactions];
 
@@ -361,21 +352,91 @@ function getPeriodStartDate(date: Date, granularity: ForecastGranularity): Date 
 }
 
 /**
- * Enhanced cash flow forecast combining recurring items with category trends
+ * Project the historical variable baseline (non-recurring spending and
+ * income) forward as periodic entries.
+ *
+ * One entry per category per period, where the period follows the forecast
+ * granularity (daily / weekly / monthly). Each entry covers the days since
+ * the previous point, so the projected total equals dailyRate * forecastDays.
  */
-export function forecastCashFlowEnhanced(
-  account: Account,
+export function projectBaselineFlows(
+  baseline: SpendingBaseline,
+  categoryNames: Map<string, string>,
+  startDate: Date,
+  forecastDays: number,
+  granularity: ForecastGranularity
+): EnhancedProjectedTransaction[] {
+  const result: EnhancedProjectedTransaction[] = [];
+  if (baseline.categories.length === 0 || forecastDays <= 0) return result;
+
+  const endDate = new Date(startDate);
+  endDate.setDate(endDate.getDate() + forecastDays);
+
+  const windowLabel = baseline.effectiveDays >= 28
+    ? `avg. of last ${Math.round(baseline.effectiveDays / 30)} mo`
+    : `avg. of last ${baseline.effectiveDays} days`;
+
+  let prev = new Date(startDate);
+  while (prev < endDate) {
+    let next = new Date(prev);
+    if (granularity === 'daily') next.setDate(next.getDate() + 1);
+    else if (granularity === 'weekly') next.setDate(next.getDate() + 7);
+    else next.setMonth(next.getMonth() + 1);
+    if (next > endDate) next = new Date(endDate);
+
+    const days = Math.round((next.getTime() - prev.getTime()) / DAY_MS);
+    const monthsInFuture = (next.getTime() - startDate.getTime()) / (30 * DAY_MS);
+    const confidence = calculateConfidenceDecay(monthsInFuture, baseline.baseConfidence);
+
+    for (const cat of baseline.categories) {
+      const amount = cat.dailyAmount * days;
+      if (amount <= 0) continue;
+      const name = cat.categoryId
+        ? categoryNames.get(cat.categoryId) ?? 'Other'
+        : cat.direction === 'income' ? 'Other income' : 'Uncategorized spending';
+      result.push({
+        date: new Date(next),
+        description: `${name} (${windowLabel})`,
+        amount: cat.direction === 'income' ? amount : -amount,
+        categoryId: cat.categoryId,
+        source: 'trend',
+        confidence,
+      });
+    }
+    prev = next;
+  }
+  return result;
+}
+
+function resolveSpendingModel(options: ExtendedForecastOptions): SpendingModel {
+  if (options.spendingModel) return options.spendingModel;
+  return options.includeCategoryTrends ? 'trends' : 'recurring';
+}
+
+/**
+ * Cash flow forecast for one or more accounts (combined balance).
+ *
+ * Recurring items are scoped to the given accounts (items without an account
+ * are counted once), and history-based models only look at those accounts'
+ * transactions, so a single-account forecast isn't charged for spending that
+ * happens on a different card.
+ */
+export function forecastCashFlowForAccounts(
+  accounts: Account[],
   recurringItems: RecurringItem[],
   transactions: Transaction[],
   categories: Category[],
   options: ExtendedForecastOptions,
   lowBalanceThreshold: number = 50000
 ): EnhancedCashFlowForecast {
-  const {
-    forecastDays,
-    includeCategoryTrends = false,
-    granularity: requestedGranularity,
-  } = options;
+  const { forecastDays, granularity: requestedGranularity } = options;
+  const spendingModel = resolveSpendingModel(options);
+  const usesVariableFlow = spendingModel !== 'recurring';
+
+  const accountIds = new Set(accounts.map(a => a.id));
+  const startingBalance = accounts.reduce((sum, a) => sum + (a.balance || 0), 0);
+  // Negative balances are normal for credit-only views
+  const checkBalanceWarnings = accounts.some(a => a.type !== 'credit');
 
   const startDate = new Date();
   startDate.setHours(0, 0, 0, 0);
@@ -384,54 +445,63 @@ export function forecastCashFlowEnhanced(
 
   const granularity = requestedGranularity || selectGranularity(forecastDays);
 
-  // Get recurring transactions for this account
-  const accountRecurring = recurringItems.filter(
-    item => item.accountId === account.id || item.accountId === null
+  const scopedRecurring = recurringItems.filter(
+    item => item.accountId == null || accountIds.has(item.accountId)
   );
-  const recurringTxs = projectRecurringItems(accountRecurring, startDate, endDate);
+  const recurringTxs = projectRecurringItems(scopedRecurring, startDate, endDate);
 
-  // Get category trend forecasts if enabled
-  let categoryForecasts: LongTermCategoryForecast[] = [];
-  if (includeCategoryTrends) {
-    categoryForecasts = forecastAllCategoriesLongTerm(
-      transactions,
+  let variableTxs: EnhancedProjectedTransaction[] = [];
+  let baseline: SpendingBaseline | null = null;
+
+  if (spendingModel === 'trends') {
+    const scopedTransactions = transactions.filter(t => accountIds.has(t.accountId));
+    const categoryForecasts = forecastAllCategoriesLongTerm(
+      scopedTransactions,
       categories,
-      recurringItems,
-      options
+      scopedRecurring,
+      { ...options, granularity }
     );
+    variableTxs = mergeRecurringAndTrends([], categoryForecasts, granularity);
+  } else if (spendingModel === 'historical') {
+    const scopedTransactions = transactions.filter(t => accountIds.has(t.accountId));
+    baseline = calculateSpendingBaseline(scopedTransactions, scopedRecurring, {
+      lookbackDays: options.lookbackDays,
+    });
+    const categoryNames = new Map(categories.map(c => [c.id, c.name]));
+    variableTxs = projectBaselineFlows(baseline, categoryNames, startDate, forecastDays, granularity);
   }
 
-  // Merge recurring and trends
-  const allTransactions = includeCategoryTrends
-    ? mergeRecurringAndTrends(recurringTxs, categoryForecasts, granularity)
-    : recurringTxs;
+  const allTransactions = [...recurringTxs, ...variableTxs].sort(
+    (a, b) => a.date.getTime() - b.date.getTime()
+  );
 
   // Group transactions by date
   const transactionsByDate = new Map<string, EnhancedProjectedTransaction[]>();
   for (const tx of allTransactions) {
     const dateKey = tx.date.toISOString().split('T')[0];
-    if (!transactionsByDate.has(dateKey)) {
-      transactionsByDate.set(dateKey, []);
+    let bucket = transactionsByDate.get(dateKey);
+    if (!bucket) {
+      bucket = [];
+      transactionsByDate.set(dateKey, bucket);
     }
-    transactionsByDate.get(dateKey)!.push(tx);
+    bucket.push(tx);
   }
 
-  // Create balance projections
   const projections: EnhancedBalanceProjection[] = [];
   const warnings: EnhancedCashFlowForecast['warnings'] = [];
 
-  let currentBalance = account.balance;
-  let currentBalanceLower = account.balance;
-  let currentBalanceUpper = account.balance;
+  let currentBalance = startingBalance;
+  let currentBalanceLower = startingBalance;
+  let currentBalanceUpper = startingBalance;
 
   let totalRecurringIncome = 0;
   let totalRecurringExpenses = 0;
   let totalTrendExpenses = 0;
+  let totalVariableIncome = 0;
   let totalConfidence = 0;
-  let lowestBalance = account.balance;
+  let lowestBalance = startingBalance;
   let lowestBalanceDate: Date | null = null;
 
-  // Generate daily projections
   for (let d = 0; d <= forecastDays; d++) {
     const date = new Date(startDate);
     date.setDate(date.getDate() + d);
@@ -441,54 +511,48 @@ export function forecastCashFlowEnhanced(
 
     let dayRecurringTotal = 0;
     let dayTrendTotal = 0;
-    let dayConfidences: number[] = [];
+    const dayConfidences: number[] = [];
     const categoryTrends: CategoryTrendProjection[] = [];
 
     for (const tx of dayTransactions) {
       currentBalance += tx.amount;
 
       if (tx.source === 'recurring') {
-        if (tx.amount > 0) {
-          totalRecurringIncome += tx.amount;
-        } else {
-          totalRecurringExpenses += Math.abs(tx.amount);
-        }
+        if (tx.amount > 0) totalRecurringIncome += tx.amount;
+        else totalRecurringExpenses += -tx.amount;
         dayRecurringTotal += tx.amount;
+        currentBalanceLower += tx.amount;
+        currentBalanceUpper += tx.amount;
       } else {
-        totalTrendExpenses += Math.abs(tx.amount);
+        if (tx.amount > 0) totalVariableIncome += tx.amount;
+        else totalTrendExpenses += -tx.amount;
         dayTrendTotal += tx.amount;
 
-        // Calculate confidence bounds
-        const confidence = tx.confidence || 0.5;
+        const confidence = tx.confidence ?? 0.5;
         const errorMargin = Math.abs(tx.amount) * (1 - confidence) * 0.3;
-
         currentBalanceLower += tx.amount - errorMargin;
         currentBalanceUpper += tx.amount + errorMargin;
         dayConfidences.push(confidence);
 
-        // Add to category trends
-        if (tx.categoryId) {
+        if (tx.categoryId && tx.amount < 0) {
           categoryTrends.push({
             date,
             categoryId: tx.categoryId,
-            projectedAmount: Math.abs(tx.amount),
+            projectedAmount: -tx.amount,
             confidence,
-            confidenceLower: Math.abs(tx.amount) - errorMargin,
-            confidenceUpper: Math.abs(tx.amount) + errorMargin,
+            confidenceLower: Math.max(0, -tx.amount - errorMargin),
+            confidenceUpper: -tx.amount + errorMargin,
             source: 'trend',
           });
         }
       }
     }
 
-    // Calculate daily confidence
     const dayConfidence = dayConfidences.length > 0
       ? dayConfidences.reduce((a, b) => a + b, 0) / dayConfidences.length
       : 1.0;
-
     totalConfidence += dayConfidence;
 
-    // Track lowest balance
     if (currentBalance < lowestBalance) {
       lowestBalance = currentBalance;
       lowestBalanceDate = new Date(date);
@@ -506,8 +570,7 @@ export function forecastCashFlowEnhanced(
       categoryTrends: categoryTrends.length > 0 ? categoryTrends : undefined,
     });
 
-    // Check for warnings (skip for credit accounts — negative balances are normal)
-    if (account.type !== 'credit') {
+    if (checkBalanceWarnings) {
       if (currentBalance < 0) {
         warnings.push({
           type: 'negative_balance',
@@ -525,8 +588,7 @@ export function forecastCashFlowEnhanced(
       }
     }
 
-    // Warn about high uncertainty
-    if (dayConfidence < 0.5 && includeCategoryTrends) {
+    if (usesVariableFlow && dayConfidences.length > 0 && dayConfidence < 0.5) {
       warnings.push({
         type: 'high_uncertainty',
         date: new Date(date),
@@ -536,32 +598,63 @@ export function forecastCashFlowEnhanced(
     }
   }
 
-  // Aggregate by granularity if not daily
   const finalProjections = aggregateByGranularity(projections, granularity);
-
-  const avgConfidence = forecastDays > 0 ? totalConfidence / (forecastDays + 1) : 1.0;
+  const avgConfidence = totalConfidence / (forecastDays + 1);
   const endingProjection = finalProjections[finalProjections.length - 1];
 
   return {
-    accountId: account.id,
-    startingBalance: account.balance,
+    accountId: accounts.length === 1 ? accounts[0].id : 'all',
+    accountIds: accounts.map(a => a.id),
+    startingBalance,
     forecastDays,
     granularity,
-    includedCategoryTrends: includeCategoryTrends,
+    includedCategoryTrends: usesVariableFlow,
+    spendingModel,
     projections: finalProjections,
     warnings,
     summary: {
-      endingBalance: endingProjection?.balance || account.balance,
-      endingBalanceLower: endingProjection?.balanceLower || account.balance,
-      endingBalanceUpper: endingProjection?.balanceUpper || account.balance,
+      endingBalance: endingProjection?.balance ?? startingBalance,
+      endingBalanceLower: endingProjection?.balanceLower ?? startingBalance,
+      endingBalanceUpper: endingProjection?.balanceUpper ?? startingBalance,
       totalRecurringIncome,
       totalRecurringExpenses,
       totalTrendExpenses,
+      totalVariableIncome,
       averageConfidence: avgConfidence,
       lowestBalance,
       lowestBalanceDate,
     },
+    baseline: baseline
+      ? {
+          lookbackDays: baseline.lookbackDays,
+          effectiveDays: baseline.effectiveDays,
+          actualIncome: baseline.actualIncome,
+          actualExpenses: baseline.actualExpenses,
+          expectedRecurringIncome: baseline.expectedRecurringIncome,
+          expectedRecurringExpenses: baseline.expectedRecurringExpenses,
+          variableIncomeDaily: baseline.variableIncomeDaily,
+          variableExpenseDaily: baseline.variableExpenseDaily,
+          hasSufficientHistory: baseline.hasSufficientHistory,
+        }
+      : undefined,
   };
+}
+
+/**
+ * Enhanced cash flow forecast for a single account.
+ * Kept for API compatibility; see forecastCashFlowForAccounts.
+ */
+export function forecastCashFlowEnhanced(
+  account: Account,
+  recurringItems: RecurringItem[],
+  transactions: Transaction[],
+  categories: Category[],
+  options: ExtendedForecastOptions,
+  lowBalanceThreshold: number = 50000
+): EnhancedCashFlowForecast {
+  return forecastCashFlowForAccounts(
+    [account], recurringItems, transactions, categories, options, lowBalanceThreshold
+  );
 }
 
 // Legacy class-based API for backward compatibility with desktop app
@@ -632,18 +725,29 @@ export class EnhancedCashFlowEngine {
     return forecastCashFlow(account, recurringTxs, startDate, endDate);
   }
 
+  /**
+   * @param accountId A single account id, or an array of ids to forecast
+   *   their combined balance.
+   */
   forecastCashFlowEnhanced(
-    accountId: string,
+    accountId: string | string[],
     options: ExtendedForecastOptions,
     lowBalanceThreshold?: number
   ): EnhancedCashFlowForecast {
-    const account = this.deps.getAccountById(accountId);
-    if (!account) {
-      throw new Error(`Account ${accountId} not found`);
+    const ids = Array.isArray(accountId) ? accountId : [accountId];
+    if (ids.length === 0) {
+      throw new Error('At least one account is required');
     }
+    const accounts = ids.map(id => {
+      const account = this.deps.getAccountById(id);
+      if (!account) {
+        throw new Error(`Account ${id} not found`);
+      }
+      return account;
+    });
 
-    return forecastCashFlowEnhanced(
-      account,
+    return forecastCashFlowForAccounts(
+      accounts,
       this.deps.getRecurringItems(),
       this.deps.getTransactions(),
       this.deps.getCategories(),

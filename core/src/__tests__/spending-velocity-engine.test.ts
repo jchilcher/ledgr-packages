@@ -37,6 +37,15 @@ function makeBudgetGoal(overrides: any = {}): any {
 }
 
 describe('SpendingVelocityEngine', () => {
+  beforeEach(() => {
+    jest.useFakeTimers()
+    jest.setSystemTime(new Date(2026, 0, 15, 12, 0, 0)) // always mid-month
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
   describe('calculateCategoryVelocity', () => {
     it('should calculate daily burn rate correctly', () => {
       const now = new Date()

@@ -34,8 +34,21 @@ export {
   projectRecurringItems,
   mergeRecurringAndTrends,
   forecastCashFlowEnhanced,
+  forecastCashFlowForAccounts,
+  projectBaselineFlows,
   EnhancedCashFlowEngine,
 } from './engines/cashflow-engine';
+
+export {
+  // Spending Baseline Engine (recent actual spending beyond recurring items)
+  SpendingBaseline,
+  SpendingBaselineOptions,
+  BaselineCategory,
+  BaselineDirection,
+  calculateSpendingBaseline,
+  addRecurringInterval,
+  recurringOccurrencesInWindow,
+} from './engines/spending-baseline-engine';
 
 export {
   // Enhanced Forecast Engine (Long-term with seasonal + trend)

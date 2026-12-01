@@ -8,6 +8,14 @@ export type RecurringItemType = 'bill' | 'subscription' | 'cashflow';
 export type PaymentStatus = 'pending' | 'paid' | 'overdue' | 'skipped';
 export type ForecastGranularity = 'daily' | 'weekly' | 'monthly';
 
+/**
+ * How non-recurring (variable) cash flow is modelled in a cash-flow forecast:
+ * - 'recurring':  recurring items only (bills, subscriptions, paychecks)
+ * - 'historical': recurring items + variable spending/income measured from recent actual transactions
+ * - 'trends':     recurring items + seasonal/trend category projections (long-term model)
+ */
+export type SpendingModel = 'recurring' | 'historical' | 'trends';
+
 export interface Account {
   id: string;
   name: string;
@@ -129,6 +137,8 @@ export interface ExtendedForecastOptions {
   selectedCategoryIds?: string[]; // specific categories to include in trends (all if empty/undefined)
   trendDampeningFactor?: number; // default 0.95
   historyMonths?: number; // months of history to analyze, default 12
+  spendingModel?: SpendingModel; // default: 'trends' if includeCategoryTrends, else 'recurring'
+  lookbackDays?: number; // history window for the 'historical' model, default 90
 }
 
 export interface CategoryTrendProjection {
@@ -184,9 +194,24 @@ export interface EnhancedCashFlowForecast {
     totalRecurringIncome: number;
     totalRecurringExpenses: number;
     totalTrendExpenses: number;
+    totalVariableIncome: number;
     averageConfidence: number;
     lowestBalance: number;
     lowestBalanceDate: Date | null;
+  };
+  spendingModel: SpendingModel;
+  accountIds: string[];
+  /** Present for the 'historical' model: what the variable projection was derived from. */
+  baseline?: {
+    lookbackDays: number;
+    effectiveDays: number;
+    actualIncome: number;
+    actualExpenses: number;
+    expectedRecurringIncome: number;
+    expectedRecurringExpenses: number;
+    variableIncomeDaily: number;
+    variableExpenseDaily: number;
+    hasSufficientHistory: boolean;
   };
 }
 
