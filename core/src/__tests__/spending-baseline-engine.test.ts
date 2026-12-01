@@ -7,6 +7,7 @@ import { forecastCashFlowForAccounts } from '../engines/cashflow-engine'
 import { Account, Category, RecurringItem, Transaction } from '../types'
 
 const DAY = 24 * 60 * 60 * 1000
+const AVG_MONTH = 365.25 / 12
 const AS_OF = new Date(2026, 5, 15, 12) // Jun 15 2026, local noon
 
 function daysAgo(n: number): Date {
@@ -97,11 +98,14 @@ describe('calculateSpendingBaseline', () => {
 
     expect(baseline.effectiveDays).toBe(90)
     expect(baseline.actualExpenses).toBe(3 * 150000 + 90 * 3000)
-    expect(baseline.expectedRecurringExpenses).toBe(3 * 150000)
-    expect(baseline.variableExpenseDaily).toBeCloseTo(3000, 0)
+    // Recurring flow is subtracted at its average rate: 90 days of a monthly bill
+    expect(baseline.expectedRecurringExpenses).toBeCloseTo((90 / AVG_MONTH) * 150000, 0)
+    expect(baseline.variableExpenseDaily).toBeGreaterThan(2990)
+    expect(baseline.variableExpenseDaily).toBeLessThan(3100)
     // Uncategorized spending is included
     const uncategorized = baseline.categories.find(c => c.categoryId === null && c.direction === 'expense')
-    expect(uncategorized?.dailyAmount).toBeCloseTo(1500, 0)
+    expect(uncategorized?.dailyAmount).toBeGreaterThan(1450)
+    expect(uncategorized?.dailyAmount).toBeLessThan(1550)
     // Rent is fully explained by the recurring item
     expect(baseline.categories.find(c => c.categoryId === 'housing')).toBeUndefined()
   })
@@ -113,7 +117,72 @@ describe('calculateSpendingBaseline', () => {
     ]
     const rent = recurring({ nextOccurrence: new Date(2026, 5, 5), categoryId: 'housing' })
     const baseline = calculateSpendingBaseline(transactions, [rent], { lookbackDays: 30, asOf: AS_OF })
-    expect(baseline.variableExpenseDaily).toBe(0)
+    // Under $1/day of rounding from the average-rate subtraction
+    expect(baseline.variableExpenseDaily).toBeLessThan(100)
+  })
+
+  it('does not leak bills that post a few days after their scheduled date', () => {
+    // Rent scheduled for the 1st but posting on the 3rd: a 90-day window holds
+    // 3 postings but only 2 scheduled dates.
+    const transactions = [
+      tx({ amount: -150000, date: new Date(2026, 2, 3, 12), description: 'Rent' }),
+      tx({ amount: -150000, date: new Date(2026, 3, 3, 12), description: 'Rent' }),
+      tx({ amount: -150000, date: new Date(2026, 4, 3, 12), description: 'Rent' }),
+      tx({ amount: -150000, date: new Date(2026, 5, 3, 12), description: 'Rent' }),
+      tx({ amount: -100, date: daysAgo(200) }),
+    ]
+    const rent = recurring({ nextOccurrence: new Date(2026, 6, 1) })
+    const baseline = calculateSpendingBaseline(transactions, [rent], { lookbackDays: 90, asOf: AS_OF })
+    expect(baseline.variableExpenseDaily).toBeLessThan(100)
+  })
+
+  it('ignores startDate when the history already shows the bill being paid', () => {
+    const transactions = [
+      tx({ amount: -150000, date: daysAgo(70), description: 'Maple Apartments Rent' }),
+      tx({ amount: -150000, date: daysAgo(40), description: 'Maple Apartments Rent' }),
+      tx({ amount: -150000, date: daysAgo(10), description: 'Maple Apartments Rent' }),
+      tx({ amount: -100, date: daysAgo(200) }),
+    ]
+    // Item was only added to the app last week
+    const rent = recurring({ startDate: daysAgo(7), nextOccurrence: new Date(2026, 6, 5) })
+    const baseline = calculateSpendingBaseline(transactions, [rent], { lookbackDays: 90, asOf: AS_OF })
+    expect(baseline.variableExpenseDaily).toBeLessThan(100)
+  })
+
+  it('does not let one good month of irregular income set the projection', () => {
+    // Freelance: $0, $1,500, $800 across the last three months
+    const transactions = [
+      tx({ amount: 150000, date: daysAgo(50), categoryId: 'freelance' }),
+      tx({ amount: 80000, date: daysAgo(20), categoryId: 'freelance' }),
+      tx({ amount: -100, date: daysAgo(150) }),
+    ]
+    const baseline = calculateSpendingBaseline(transactions, [], { lookbackDays: 90, asOf: AS_OF })
+    // Mean without the best month = $400/mo; median would have been $800/mo
+    expect(baseline.variableIncomeDaily * 30).toBeCloseTo(40000, -2)
+  })
+
+  it('does not project a one-off deposit as income with a one-month look-back', () => {
+    const transactions = [
+      tx({ amount: 125000, date: daysAgo(10), description: 'Tax Refund' }),
+      tx({ amount: -2000, date: daysAgo(150) }),
+    ]
+    const baseline = calculateSpendingBaseline(transactions, [], { lookbackDays: 30, asOf: AS_OF })
+    expect(baseline.effectiveDays).toBe(30)
+    expect(baseline.variableIncomeDaily).toBe(0)
+  })
+
+  it('treats refunds in expense categories as reduced spending, not income', () => {
+    const transactions = [
+      tx({ amount: -10000, date: daysAgo(20), categoryId: 'shopping' }),
+      tx({ amount: 4000, date: daysAgo(15), categoryId: 'shopping' }),
+      tx({ amount: -100, date: daysAgo(100) }),
+    ]
+    const baseline = calculateSpendingBaseline(transactions, [], {
+      lookbackDays: 30, asOf: AS_OF, categoryTypes: { shopping: 'expense' },
+    })
+    expect(baseline.actualIncome).toBe(100 * 0)
+    expect(baseline.actualExpenses).toBe(6000 + 0)
+    expect(baseline.variableIncomeDaily).toBe(0)
   })
 
   it('uses the median for variable income so one-off windfalls are ignored', () => {
@@ -194,6 +263,27 @@ describe('forecastCashFlowForAccounts (historical model)', () => {
     expect(result.summary.totalRecurringIncome).toBe(200000)
     expect(result.startingBalance).toBe(0)
     expect(result.accountIds).toEqual(['acc1', 'acc2'])
+  })
+
+  it('counts transfers out of a single account, but not in combined views', () => {
+    // $1,000/mo moved from checking to savings, flagged as internal transfers
+    const transactions = [
+      ...[85, 55, 25].map(n => tx({ accountId: 'acc1', amount: -100000, date: daysAgo(n), isInternalTransfer: true, description: 'Transfer to Savings' })),
+      ...[85, 55, 25].map(n => tx({ accountId: 'sav', amount: 100000, date: daysAgo(n), isInternalTransfer: true, description: 'Transfer from Checking' })),
+      tx({ accountId: 'acc1', amount: -100, date: daysAgo(120) }),
+      tx({ accountId: 'sav', amount: 100, date: daysAgo(120) }),
+    ]
+    const opts = { forecastDays: 30, spendingModel: 'historical' as const, lookbackDays: 90 }
+    const single = forecastCashFlowForAccounts([account('acc1', 500000)], [], transactions, categories, opts)
+    expect(single.baseline?.includesTransfers).toBe(true)
+    expect(single.summary.totalTrendExpenses).toBeGreaterThan(90000)
+
+    const combined = forecastCashFlowForAccounts(
+      [account('acc1', 500000), account('sav', 0)], [], transactions, categories, opts
+    )
+    expect(combined.baseline?.includesTransfers).toBe(false)
+    expect(combined.summary.totalTrendExpenses).toBe(0)
+    expect(combined.summary.totalVariableIncome).toBe(0)
   })
 
   it('only uses the selected account\'s transaction history', () => {

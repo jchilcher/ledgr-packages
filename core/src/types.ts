@@ -212,6 +212,8 @@ export interface EnhancedCashFlowForecast {
     variableIncomeDaily: number;
     variableExpenseDaily: number;
     hasSufficientHistory: boolean;
+    /** True when internal transfers out of/into the account were counted (single-account view). */
+    includesTransfers: boolean;
   };
 }
 

@@ -26,6 +26,8 @@ import {
 } from './spending-baseline-engine';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Below this, estimated (non-recurring) flow is flagged as unreliable. */
+const HIGH_UNCERTAINTY_THRESHOLD = 0.4;
 
 export interface ProjectedTransaction {
   date: Date;
@@ -453,8 +455,14 @@ export function forecastCashFlowForAccounts(
   let variableTxs: EnhancedProjectedTransaction[] = [];
   let baseline: SpendingBaseline | null = null;
 
+  // A single account's balance is moved by its transfers too (savings sweeps,
+  // card payoffs); in combined views they net out / are counted on the card.
+  const includeTransfers = spendingModel === 'historical' && accounts.length === 1;
+
   if (spendingModel === 'trends') {
-    const scopedTransactions = transactions.filter(t => accountIds.has(t.accountId));
+    const scopedTransactions = transactions.filter(
+      t => accountIds.has(t.accountId) && !t.isInternalTransfer && !t.isHidden
+    );
     const categoryForecasts = forecastAllCategoriesLongTerm(
       scopedTransactions,
       categories,
@@ -466,6 +474,8 @@ export function forecastCashFlowForAccounts(
     const scopedTransactions = transactions.filter(t => accountIds.has(t.accountId));
     baseline = calculateSpendingBaseline(scopedTransactions, scopedRecurring, {
       lookbackDays: options.lookbackDays,
+      includeInternalTransfers: includeTransfers,
+      categoryTypes: Object.fromEntries(categories.map(c => [c.id, c.type])),
     });
     const categoryNames = new Map(categories.map(c => [c.id, c.name]));
     variableTxs = projectBaselineFlows(baseline, categoryNames, startDate, forecastDays, granularity);
@@ -498,7 +508,11 @@ export function forecastCashFlowForAccounts(
   let totalRecurringExpenses = 0;
   let totalTrendExpenses = 0;
   let totalVariableIncome = 0;
+  // Confidence is averaged over days that carry estimated (non-recurring) flow;
+  // days with only scheduled items would otherwise inflate it.
   let totalConfidence = 0;
+  let confidenceDays = 0;
+  let uncertaintyWarned = false;
   let lowestBalance = startingBalance;
   let lowestBalanceDate: Date | null = null;
 
@@ -551,7 +565,10 @@ export function forecastCashFlowForAccounts(
     const dayConfidence = dayConfidences.length > 0
       ? dayConfidences.reduce((a, b) => a + b, 0) / dayConfidences.length
       : 1.0;
-    totalConfidence += dayConfidence;
+    if (dayConfidences.length > 0) {
+      totalConfidence += dayConfidence;
+      confidenceDays++;
+    }
 
     if (currentBalance < lowestBalance) {
       lowestBalance = currentBalance;
@@ -588,18 +605,20 @@ export function forecastCashFlowForAccounts(
       }
     }
 
-    if (usesVariableFlow && dayConfidences.length > 0 && dayConfidence < 0.5) {
+    // Raised once, at the point the estimate becomes unreliable
+    if (usesVariableFlow && !uncertaintyWarned && dayConfidences.length > 0 && dayConfidence < HIGH_UNCERTAINTY_THRESHOLD) {
+      uncertaintyWarned = true;
       warnings.push({
         type: 'high_uncertainty',
         date: new Date(date),
         balance: currentBalance,
-        message: `High forecast uncertainty (${(dayConfidence * 100).toFixed(0)}% confidence) on ${date.toLocaleDateString()}`,
+        message: `Forecast confidence drops below ${HIGH_UNCERTAINTY_THRESHOLD * 100}% from ${date.toLocaleDateString()} onward`,
       });
     }
   }
 
   const finalProjections = aggregateByGranularity(projections, granularity);
-  const avgConfidence = totalConfidence / (forecastDays + 1);
+  const avgConfidence = confidenceDays > 0 ? totalConfidence / confidenceDays : 1.0;
   const endingProjection = finalProjections[finalProjections.length - 1];
 
   return {
@@ -635,6 +654,7 @@ export function forecastCashFlowForAccounts(
           variableIncomeDaily: baseline.variableIncomeDaily,
           variableExpenseDaily: baseline.variableExpenseDaily,
           hasSufficientHistory: baseline.hasSufficientHistory,
+          includesTransfers: includeTransfers,
         }
       : undefined,
   };
