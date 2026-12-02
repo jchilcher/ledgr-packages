@@ -141,6 +141,12 @@ export class LedgrDatabase {
       this.driver.exec('ALTER TABLE transactions ADD COLUMN isHidden INTEGER DEFAULT 0');
     }
 
+    // Where a transaction's category came from: 'manual' (user), 'rule', 'auto'
+    // (learned). NULL = unknown/legacy. Automation never overwrites 'manual'.
+    if (!transactionColumnNames.includes('categorySource')) {
+      this.driver.exec('ALTER TABLE transactions ADD COLUMN categorySource TEXT');
+    }
+
     // Add isInternalTransfer column to transactions table if it doesn't exist
     if (!transactionColumnNames.includes('isInternalTransfer')) {
       this.driver.exec('ALTER TABLE transactions ADD COLUMN isInternalTransfer INTEGER DEFAULT 0');
@@ -619,6 +625,11 @@ export class LedgrDatabase {
         UPDATE recurring_items SET itemType = 'bill' WHERE enableReminders = 1;
       `);
       console.log('[DB Migration] itemType column added and backfilled.');
+    }
+
+    // How important a bill is when money is short (user-ranked in risk mode)
+    if (!columnNames.includes('priority')) {
+      this.driver.exec('ALTER TABLE recurring_items ADD COLUMN priority TEXT');
     }
   }
 
@@ -1619,8 +1630,8 @@ export class LedgrDatabase {
     const isInternalTransfer = isSavingsAccount || (transaction.isInternalTransfer ?? false);
 
     this.driver.run(`
-      INSERT INTO transactions (id, accountId, date, description, amount, categoryId, isRecurring, importSource, createdAt, fitId, isInternalTransfer)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO transactions (id, accountId, date, description, amount, categoryId, isRecurring, importSource, createdAt, fitId, isInternalTransfer, categorySource)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [id,
       transaction.accountId,
       transaction.date.getTime(),
@@ -1631,7 +1642,8 @@ export class LedgrDatabase {
       transaction.importSource,
       createdAt,
       transaction.fitId ?? null,
-      isInternalTransfer ? 1 : 0]);
+      isInternalTransfer ? 1 : 0,
+      transaction.categorySource ?? null]);
 
     // Auto-create contribution for pinned savings goals
     // Note: balance sync is handled at the IPC layer (encryption-aware)
@@ -1653,6 +1665,13 @@ export class LedgrDatabase {
   getTransactions(): Transaction[] {
     const rows = this.driver.all('SELECT * FROM transactions ORDER BY date DESC');
     return rows.map(this.mapTransaction);
+  }
+
+  /** Latest transaction date and count per account (for data freshness) */
+  getTransactionDateSummary(): Array<{ accountId: string; latest: number; count: number }> {
+    return this.driver.all<{ accountId: string; latest: number; count: number }>(
+      'SELECT accountId, MAX(date) AS latest, COUNT(*) AS count FROM transactions GROUP BY accountId'
+    );
   }
 
   getTransactionsByAccount(accountId: string): Transaction[] {
@@ -1709,6 +1728,10 @@ export class LedgrDatabase {
       fields.push('isHidden = ?');
       values.push(updates.isHidden ? 1 : 0);
     }
+    if (updates.categorySource !== undefined) {
+      fields.push('categorySource = ?');
+      values.push(updates.categorySource);
+    }
 
     if (fields.length === 0) return this.getTransactionById(id);
 
@@ -1732,12 +1755,16 @@ export class LedgrDatabase {
     return result.changes;
   }
 
-  bulkUpdateCategoryByIds(ids: string[], categoryId: string | null): number {
+  bulkUpdateCategoryByIds(
+    ids: string[],
+    categoryId: string | null,
+    source: Transaction['categorySource'] = 'manual'
+  ): number {
     if (ids.length === 0) return 0;
     const placeholders = ids.map(() => '?').join(',');
     const result = this.driver.run(
-      `UPDATE transactions SET categoryId = ? WHERE id IN (${placeholders})`
-    , [categoryId, ...ids]);
+      `UPDATE transactions SET categoryId = ?, categorySource = ? WHERE id IN (${placeholders})`
+    , [categoryId, source ?? null, ...ids]);
     return result.changes;
   }
 
@@ -2063,6 +2090,7 @@ export class LedgrDatabase {
       isInternalTransfer: r.isInternalTransfer === 1,
       notes: r.notes || null,
       isHidden: r.isHidden === 1,
+      categorySource: (r.categorySource as Transaction['categorySource']) ?? null,
     };
   }
 
@@ -4082,8 +4110,8 @@ export class LedgrDatabase {
     const enableReminders = (item.itemType === 'bill' || item.itemType === 'subscription') ? 1 : (item.enableReminders ? 1 : 0);
 
     this.driver.run(`
-      INSERT INTO recurring_items (id, description, amount, frequency, startDate, nextOccurrence, accountId, endDate, categoryId, dayOfMonth, dayOfWeek, itemType, enableReminders, reminderDays, autopay, isActive, ownerId, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO recurring_items (id, description, amount, frequency, startDate, nextOccurrence, accountId, endDate, categoryId, dayOfMonth, dayOfWeek, itemType, enableReminders, reminderDays, autopay, isActive, ownerId, createdAt, priority)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [id,
       item.description,
       item.amount,
@@ -4101,7 +4129,8 @@ export class LedgrDatabase {
       item.autopay ? 1 : 0,
       item.isActive ? 1 : 0,
       item.ownerId ?? null,
-      createdAt]);
+      createdAt,
+      item.priority ?? null]);
 
     return this.getRecurringItemById(id)!;
   }
@@ -4196,6 +4225,10 @@ export class LedgrDatabase {
       fields.push('ownerId = ?');
       values.push(updates.ownerId);
     }
+    if (updates.priority !== undefined) {
+      fields.push('priority = ?');
+      values.push(updates.priority);
+    }
 
     if (fields.length === 0) return this.getRecurringItemById(id);
 
@@ -4231,6 +4264,7 @@ export class LedgrDatabase {
       isActive: r.isActive === 1,
       ownerId: r.ownerId ?? null,
       isEncrypted: r.isEncrypted === 1,
+      priority: (r.priority as RecurringItem['priority']) ?? null,
       createdAt: new Date(r.createdAt),
     };
   }
@@ -4253,6 +4287,11 @@ export class LedgrDatabase {
       createdAt]);
 
     return this.getRecurringPaymentById(id)!;
+  }
+
+  getAllRecurringPayments(): RecurringPayment[] {
+    const rows = this.driver.all('SELECT * FROM recurring_payments ORDER BY dueDate DESC');
+    return rows.map(this.mapRecurringPayment);
   }
 
   getRecurringPayments(recurringItemId: string): RecurringPayment[] {

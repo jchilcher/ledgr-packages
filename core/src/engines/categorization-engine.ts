@@ -1,4 +1,5 @@
 import { CategoryRule, Category } from '../types';
+import { merchantKey } from '../merchant';
 
 /**
  * Check if a description matches a pattern
@@ -7,7 +8,8 @@ import { CategoryRule, Category } from '../types';
  * - Regex pattern (if pattern starts and ends with /)
  */
 export function matchesPattern(description: string, pattern: string): boolean {
-  const lowerDescription = description.toLowerCase();
+  // Banks pad descriptions with runs of spaces ("SRP     SUREPAY"); compare on single spaces
+  const lowerDescription = description.toLowerCase().replace(/\s+/g, ' ');
 
   // Check if pattern is a regex (starts and ends with /)
   if (pattern.startsWith('/') && pattern.endsWith('/')) {
@@ -22,7 +24,7 @@ export function matchesPattern(description: string, pattern: string): boolean {
   }
 
   // Simple substring match
-  return lowerDescription.includes(pattern.toLowerCase());
+  return lowerDescription.includes(pattern.toLowerCase().replace(/\s+/g, ' ').trim());
 }
 
 /**
@@ -46,6 +48,11 @@ export function categorize(description: string, rules: CategoryRule[]): string |
  * Removes numbers, special characters, and common suffixes
  */
 export function extractPattern(description: string): string {
+  // Prefer the cleaned merchant ("burger king") over the first words of the
+  // raw description, which for many banks is boilerplate ("purchase authorized")
+  const merchant = merchantKey(description);
+  if (merchant && merchant.replace(/[^A-Z]/g, '').length >= 3) return merchant.toLowerCase();
+
   let pattern = description.toLowerCase();
 
   // Remove common payment processor suffixes
@@ -450,16 +457,16 @@ export function getDefaultRules(categories: Category[]): Omit<CategoryRule, 'id'
 export class CategorizationEngine {
   private getCategoryRules: () => CategoryRule[];
   private getCategories: () => Category[];
-  private updateTransaction?: (id: string, updates: { categoryId: string }) => void;
+  private updateTransaction?: (id: string, updates: { categoryId: string; categorySource?: 'rule' }) => void;
   private createCategoryRule?: (rule: Omit<CategoryRule, 'id' | 'createdAt'>) => CategoryRule;
-  private getTransactions?: () => { id: string; description: string; categoryId?: string | null }[];
+  private getTransactions?: () => { id: string; description: string; categoryId?: string | null; categorySource?: string | null }[];
 
   constructor(dataSource: {
     getCategoryRules: () => CategoryRule[];
     getCategories: () => Category[];
-    updateTransaction?: (id: string, updates: { categoryId: string }) => void;
+    updateTransaction?: (id: string, updates: { categoryId: string; categorySource?: 'rule' }) => void;
     createCategoryRule?: (rule: Omit<CategoryRule, 'id' | 'createdAt'>) => CategoryRule;
-    getTransactions?: () => { id: string; description: string; categoryId?: string | null }[];
+    getTransactions?: () => { id: string; description: string; categoryId?: string | null; categorySource?: string | null }[];
   }) {
     this.getCategoryRules = dataSource.getCategoryRules;
     this.getCategories = dataSource.getCategories;
@@ -485,18 +492,19 @@ export class CategorizationEngine {
     const transactions = this.getTransactions();
     const categories = this.getCategories();
     const uncategorizedCategory = categories.find(c => c.name.toLowerCase() === 'uncategorized');
+    const rules = this.getCategoryRules();
     let updated = 0;
 
     for (const tx of transactions) {
-      if (onlyUncategorized) {
-        const hasCategory = tx.categoryId &&
-          (!uncategorizedCategory || tx.categoryId !== uncategorizedCategory.id);
-        if (hasCategory) continue;
-      }
+      const hasCategory = tx.categoryId &&
+        (!uncategorizedCategory || tx.categoryId !== uncategorizedCategory.id);
+      if (onlyUncategorized && hasCategory) continue;
+      // Never overwrite a category the user chose by hand
+      if (hasCategory && tx.categorySource === 'manual') continue;
 
-      const newCategoryId = this.categorize(tx.description);
+      const newCategoryId = categorize(tx.description, rules);
       if (newCategoryId && newCategoryId !== tx.categoryId) {
-        this.updateTransaction(tx.id, { categoryId: newCategoryId });
+        this.updateTransaction(tx.id, { categoryId: newCategoryId, categorySource: 'rule' });
         updated++;
       }
     }

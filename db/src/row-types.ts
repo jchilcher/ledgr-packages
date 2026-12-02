@@ -40,6 +40,7 @@ export interface TransactionRow {
   isInternalTransfer: number; // 0 = false, 1 = true
   notes: string | null;
   isHidden: number; // 0 = false, 1 = true
+  categorySource: string | null;
 }
 
 export interface CategoryRow {
@@ -316,6 +317,7 @@ export interface RecurringItemRow {
   isActive: number;
   ownerId: string | null;
   isEncrypted: number | null;
+  priority: string | null;
   createdAt: number;
 }
 
