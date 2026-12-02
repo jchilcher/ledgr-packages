@@ -380,3 +380,54 @@ export {
   RecurringMatchingDependencies,
   matchTransaction,
 } from './engines/recurring-matching-engine';
+
+// Merchant name cleanup (grouping, matching, display)
+export {
+  merchantKey,
+  merchantTokens,
+  cleanMerchantName,
+  merchantSimilarity,
+  trailingWords,
+  merchantNoiseWords,
+} from './merchant';
+
+export {
+  // Learned categorisation from the user's own history
+  CategoryLearner,
+  CategoryPrediction,
+  LearnerTransaction,
+  AUTO_APPLY_CONFIDENCE,
+  SUGGEST_CONFIDENCE,
+} from './engines/category-learner';
+
+export {
+  // Self-maintaining recurring items
+  planRecurringMaintenance,
+  nextOccurrenceOnOrAfter,
+  commonWords,
+  MaintenancePlan,
+  MaintenanceInput,
+  PaymentMatch,
+  STALE_OVERDUE_DAYS,
+} from './engines/recurring-maintenance-engine';
+
+export {
+  // Safe to spend until payday + risk plan
+  calculateSpendingPlan,
+  buildRiskPlan,
+  findPaycheckItem,
+  defaultBillPriority,
+  effectivePriority,
+  PRIORITY_ORDER,
+  PRIORITY_LABELS,
+  SpendingPlan,
+  SpendingPlanInput,
+  SpendingPlanAccount,
+  DuePayment,
+  PlanFlow,
+  PlanStatus,
+  Payday,
+  RiskPlan,
+  RiskPlanItem,
+  RiskAction,
+} from './engines/spending-plan-engine';
