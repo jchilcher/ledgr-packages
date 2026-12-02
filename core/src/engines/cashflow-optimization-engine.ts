@@ -6,6 +6,8 @@
  * Suggests optimal bill due date distribution.
  */
 
+import { addMonthsClamped } from '../utils';
+
 export interface RecurringItemData {
   id: string;
   name: string;
@@ -122,47 +124,45 @@ function getNextOccurrences(
   endDate: Date
 ): Date[] {
   const occurrences: Date[] = [];
-  const nextDue = new Date(item.nextDueDate);
-  let current = new Date(nextDue);
+  const anchor = new Date(item.nextDueDate);
 
-  // Ensure we start from the beginning of the projection period
-  while (current < startDate) {
-    current = advanceDate(current, item.frequency);
+  // Step from the anchor (k-th occurrence) rather than the previous result so
+  // month-end due dates clamp in short months without drifting afterwards.
+  let k = 0;
+  let current = advanceDate(anchor, item.frequency, k);
+  while (current < startDate && k < 100000) {
+    current = advanceDate(anchor, item.frequency, ++k);
   }
 
   while (current <= endDate) {
-    occurrences.push(new Date(current));
-    current = advanceDate(current, item.frequency);
+    occurrences.push(current);
+    current = advanceDate(anchor, item.frequency, ++k);
   }
 
   return occurrences;
 }
 
-function advanceDate(date: Date, frequency: string): Date {
-  const result = new Date(date);
+/** The n-th occurrence after `anchor` for the given frequency (local time). */
+function advanceDate(anchor: Date, frequency: string, n: number): Date {
+  const result = new Date(anchor);
   switch (frequency) {
     case 'daily':
-      result.setDate(result.getDate() + 1);
-      break;
+      result.setDate(result.getDate() + n);
+      return result;
     case 'weekly':
-      result.setDate(result.getDate() + 7);
-      break;
+      result.setDate(result.getDate() + 7 * n);
+      return result;
     case 'biweekly':
-      result.setDate(result.getDate() + 14);
-      break;
-    case 'monthly':
-      result.setMonth(result.getMonth() + 1);
-      break;
+      result.setDate(result.getDate() + 14 * n);
+      return result;
     case 'quarterly':
-      result.setMonth(result.getMonth() + 3);
-      break;
+      return addMonthsClamped(anchor, 3 * n);
     case 'yearly':
-      result.setFullYear(result.getFullYear() + 1);
-      break;
+      return addMonthsClamped(anchor, 12 * n);
+    case 'monthly':
     default:
-      result.setMonth(result.getMonth() + 1);
+      return addMonthsClamped(anchor, n);
   }
-  return result;
 }
 
 /**

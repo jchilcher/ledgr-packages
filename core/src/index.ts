@@ -2,7 +2,7 @@
 export * from './types';
 
 // Utilities
-export { excludeTransfers } from './utils';
+export { excludeTransfers, addMonthsClamped } from './utils';
 
 // Engines
 export {
@@ -49,6 +49,12 @@ export {
   addRecurringInterval,
   recurringOccurrencesInWindow,
 } from './engines/spending-baseline-engine';
+export {
+  findTransferPairs,
+  type TransferPair,
+  type TransferMatchOptions,
+  type TransferMatchConfidence,
+} from './engines/transfer-matching-engine';
 
 export {
   // Enhanced Forecast Engine (Long-term with seasonal + trend)

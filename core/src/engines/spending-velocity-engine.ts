@@ -45,40 +45,23 @@ export interface BudgetGoal {
  */
 function getPeriodDates(period: 'weekly' | 'monthly' | 'yearly'): { start: Date; end: Date } {
   const now = new Date();
-  const start = new Date(now);
-  const end = new Date(now);
+  const y = now.getFullYear();
+  const m = now.getMonth();
 
   switch (period) {
-    case 'weekly':
-      // Start of current week (Sunday)
-      start.setDate(now.getDate() - now.getDay());
-      start.setHours(0, 0, 0, 0);
-      // End of current week (Saturday)
-      end.setDate(start.getDate() + 6);
-      end.setHours(23, 59, 59, 999);
-      break;
-    case 'monthly':
-      // Start of current month
-      start.setDate(1);
-      start.setHours(0, 0, 0, 0);
-      // End of current month
-      end.setMonth(end.getMonth() + 1);
-      end.setDate(0);
-      end.setHours(23, 59, 59, 999);
-      break;
+    case 'weekly': {
+      // Sunday 00:00 through Saturday 23:59:59.999 of the current week
+      const start = new Date(y, m, now.getDate() - now.getDay());
+      const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6, 23, 59, 59, 999);
+      return { start, end };
+    }
     case 'yearly':
-      // Start of current year
-      start.setMonth(0);
-      start.setDate(1);
-      start.setHours(0, 0, 0, 0);
-      // End of current year
-      end.setMonth(11);
-      end.setDate(31);
-      end.setHours(23, 59, 59, 999);
-      break;
+      return { start: new Date(y, 0, 1), end: new Date(y, 11, 31, 23, 59, 59, 999) };
+    case 'monthly':
+    default:
+      // Day 0 of next month = last day of this month (no setMonth overflow on the 29th-31st)
+      return { start: new Date(y, m, 1), end: new Date(y, m + 1, 0, 23, 59, 59, 999) };
   }
-
-  return { start, end };
 }
 
 /**
@@ -103,6 +86,8 @@ export function calculateCategoryVelocity(
     return (
       t.categoryId === categoryId &&
       t.amount < 0 &&
+      !t.isInternalTransfer &&
+      !t.isHidden &&
       txDate >= periodStart &&
       txDate <= now
     );

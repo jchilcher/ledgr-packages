@@ -13,6 +13,7 @@ import {
   CategoryTrendProjection,
   SpendingModel,
 } from '../types';
+import { addMonthsClamped } from '../utils';
 import {
   forecastAllCategoriesLongTerm,
   selectGranularity,
@@ -379,11 +380,11 @@ export function projectBaselineFlows(
     : `avg. of last ${baseline.effectiveDays} days`;
 
   let prev = new Date(startDate);
-  while (prev < endDate) {
-    let next = new Date(prev);
-    if (granularity === 'daily') next.setDate(next.getDate() + 1);
-    else if (granularity === 'weekly') next.setDate(next.getDate() + 7);
-    else next.setMonth(next.getMonth() + 1);
+  for (let period = 1; prev < endDate; period++) {
+    let next = new Date(startDate);
+    if (granularity === 'daily') next.setDate(next.getDate() + period);
+    else if (granularity === 'weekly') next.setDate(next.getDate() + 7 * period);
+    else next = addMonthsClamped(startDate, period);
     if (next > endDate) next = new Date(endDate);
 
     const days = Math.round((next.getTime() - prev.getTime()) / DAY_MS);

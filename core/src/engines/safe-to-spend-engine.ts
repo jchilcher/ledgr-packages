@@ -39,11 +39,9 @@ export interface SafeToSpendResult {
 }
 
 function getEndOfMonth(date: Date): Date {
-  const end = new Date(date);
-  end.setMonth(end.getMonth() + 1);
-  end.setDate(0);
-  end.setHours(23, 59, 59, 999);
-  return end;
+  // Day 0 of next month; setMonth(+1) on the 29th-31st would overflow into
+  // the month after and count an extra month of bills.
+  return new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999);
 }
 
 function getMonthsBetween(startDate: Date, endDate: Date): number {

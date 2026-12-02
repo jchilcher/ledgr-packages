@@ -667,7 +667,16 @@ function parseDate(dateStr: string): Date | null {
 
   const trimmed = dateStr.trim();
 
-  // Try standard ISO format (YYYY-MM-DD)
+  // ISO calendar date (YYYY-MM-DD): build local midnight like the other
+  // formats. new Date('YYYY-MM-DD') is UTC midnight, the previous day west of UTC.
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isoMatch) {
+    const [, year, month, day] = isoMatch;
+    const isoDate = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
+    return isNaN(isoDate.getTime()) ? null : isoDate;
+  }
+
+  // Other formats the JS Date parser understands (with time, month names, ...)
   let date = new Date(trimmed);
   if (!isNaN(date.getTime())) {
     return date;

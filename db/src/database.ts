@@ -78,6 +78,12 @@ import { randomUUID } from 'crypto';
 
 export const CURRENT_SCHEMA_VERSION = 2;
 
+/** Local midnight for a YYYY-MM-DD string; other formats fall back to Date parsing. */
+function parseLocalDay(value: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(value);
+}
+
 export class LedgrDatabase {
   protected driver: SQLiteDriver;
 
@@ -170,6 +176,9 @@ export class LedgrDatabase {
 
     // Clear corrupted net worth snapshots (v1.2.14 — pre-fix snapshots had 10,000x inflated investment values)
     this.clearCorruptedNetWorthSnapshots();
+
+    // Move calendar dates saved at UTC midnight (date inputs parsed as UTC) to local midnight
+    this.repairUtcMidnightDates();
 
     // Auto-mark savings account transactions as internal transfers
     const savingsAccounts = this.driver.all<{ id: string }>(
@@ -684,6 +693,51 @@ export class LedgrDatabase {
 
     // shared -> NULL (already NULL, nothing to do)
     console.log('[DB Migration] Account ownership backfill complete.');
+  }
+
+  /**
+   * One-time repair for calendar dates stored at UTC midnight.
+   *
+   * Dates are stored as local-midnight timestamps, but before v1.0.7 dates
+   * typed into forms (and YYYY-MM-DD dates in CSV imports) went through
+   * `new Date('YYYY-MM-DD')`, which is UTC midnight. West of UTC those show as
+   * the previous day. A UTC-midnight timestamp that is not local midnight can
+   * only come from that path, so it is moved to local midnight of the same
+   * calendar date (the date the user picked). No-op when local time is UTC.
+   */
+  private repairUtcMidnightDates(): void {
+    if (this.getSetting('migration_utc_midnight_dates', '') === 'done') return;
+
+    const DAY_MS = 86400000;
+    const targets: Array<[string, string]> = [
+      ['transactions', 'date'],
+      ['recurring_items', 'startDate'],
+      ['recurring_items', 'nextOccurrence'],
+      ['recurring_items', 'endDate'],
+      ['recurring_payments', 'dueDate'],
+      ['savings_goals', 'targetDate'],
+    ];
+    let repaired = 0;
+    for (const [table, column] of targets) {
+      try {
+        const rows = this.driver.all<{ id: string; value: number }>(
+          `SELECT id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL AND ${column} % ${DAY_MS} = 0`
+        );
+        for (const row of rows) {
+          const utc = new Date(row.value);
+          const local = new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate()).getTime();
+          if (local === row.value) continue;
+          this.driver.run(`UPDATE ${table} SET ${column} = ? WHERE id = ?`, [local, row.id]);
+          repaired++;
+        }
+      } catch (err) {
+        console.warn(`[DB Migration] Skipping ${table}.${column}: ${(err as Error).message}`);
+      }
+    }
+    if (repaired > 0) {
+      console.log(`[DB Migration] Moved ${repaired} UTC-midnight dates to local midnight`);
+    }
+    this.setSetting('migration_utc_midnight_dates', 'done');
   }
 
   private clearCorruptedNetWorthSnapshots(): void {
@@ -4223,8 +4277,11 @@ export class LedgrDatabase {
   }
 
   getRecurringPaymentsByDateRange(startDate: string, endDate: string): Array<RecurringPayment & { description: string; itemType: RecurringItemType; itemAmount: number }> {
-    const start = new Date(startDate).getTime();
-    const end = new Date(endDate).getTime();
+    // YYYY-MM-DD bounds are local calendar days (due dates are stored at local
+    // midnight); new Date('YYYY-MM-DD') would be UTC and drop the last day.
+    const start = parseLocalDay(startDate).getTime();
+    const endDay = parseLocalDay(endDate);
+    const end = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate(), 23, 59, 59, 999).getTime();
     const rows = this.driver.all(`
       SELECT rp.*, ri.description, ri.itemType, ri.amount AS itemAmount
       FROM recurring_payments rp

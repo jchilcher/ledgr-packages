@@ -1,4 +1,5 @@
 import { RecurringItem, RecurringPayment, RecurringFrequency } from '../types';
+import { addMonthsClamped } from '../utils';
 
 export interface RecurringPaymentDependencies {
   getActiveRecurringItems: () => RecurringItem[];
@@ -8,7 +9,10 @@ export interface RecurringPaymentDependencies {
 }
 
 /**
- * Calculate the next due date for a recurring item based on its frequency
+ * Calculate the next due date for a recurring item based on its frequency.
+ * Month-based schedules land on `dayOfMonth` (or the start date's day),
+ * clamped to short months, so a bill on the 31st is due Feb 28 and then
+ * returns to Mar 31 instead of skipping February.
  */
 function calculateNextDueDate(
   currentDate: Date,
@@ -17,48 +21,32 @@ function calculateNextDueDate(
   startDate?: Date
 ): Date {
   const next = new Date(currentDate);
+  const anchorDay = dayOfMonth || (startDate ? new Date(startDate).getDate() : currentDate.getDate());
 
   switch (frequency) {
     case 'daily':
       next.setDate(next.getDate() + 1);
-      break;
+      return next;
     case 'weekly':
       next.setDate(next.getDate() + 7);
-      break;
+      return next;
     case 'biweekly':
       next.setDate(next.getDate() + 14);
-      break;
+      return next;
     case 'monthly':
-      if (dayOfMonth) {
-        next.setMonth(next.getMonth() + 1);
-        next.setDate(Math.min(dayOfMonth, new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()));
-      } else if (startDate) {
-        next.setMonth(next.getMonth() + 1);
-        const targetDay = startDate.getDate();
-        next.setDate(Math.min(targetDay, new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()));
-      } else {
-        next.setMonth(next.getMonth() + 1);
-      }
-      break;
+      return addMonthsClamped(currentDate, 1, anchorDay);
     case 'quarterly':
-      if (dayOfMonth) {
-        next.setMonth(next.getMonth() + 3);
-        next.setDate(Math.min(dayOfMonth, new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()));
-      } else {
-        next.setMonth(next.getMonth() + 3);
-      }
-      break;
+      return addMonthsClamped(currentDate, 3, anchorDay);
     case 'yearly':
-      if (dayOfMonth) {
-        next.setFullYear(next.getFullYear() + 1);
-        next.setDate(Math.min(dayOfMonth, new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()));
-      } else {
-        next.setFullYear(next.getFullYear() + 1);
-      }
-      break;
+      return addMonthsClamped(currentDate, 12, anchorDay);
+    default:
+      return addMonthsClamped(currentDate, 1, anchorDay);
   }
+}
 
-  return next;
+/** Same local calendar day. */
+function sameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
 /**
@@ -69,8 +57,8 @@ function calculateNextDueDate(
  */
 export function generatePayments(deps: RecurringPaymentDependencies): { generated: number; overdue: number } {
   const now = new Date();
-  const endDate = new Date(now);
-  endDate.setMonth(endDate.getMonth() + 1);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const endDate = addMonthsClamped(now, 1);
 
   const items = deps.getActiveRecurringItems();
   const activeItems = items.filter(item => item.enableReminders && item.isActive);
@@ -86,9 +74,13 @@ export function generatePayments(deps: RecurringPaymentDependencies): { generate
     let currentDueDate = new Date(item.nextOccurrence);
 
     while (currentDueDate <= endDate) {
-      // Check if payment already exists for this month/year
+      // Check if a payment already exists for this occurrence. Month-based
+      // items match by month/year (tolerates a manually moved due date);
+      // daily/weekly/biweekly items occur several times a month, so match by day.
+      const subMonthly = item.frequency === 'daily' || item.frequency === 'weekly' || item.frequency === 'biweekly';
       const existingForPeriod = existingPayments.find(p => {
         const pDueDate = new Date(p.dueDate);
+        if (subMonthly) return sameDay(pDueDate, currentDueDate);
         return pDueDate.getMonth() === currentDueDate.getMonth() &&
                pDueDate.getFullYear() === currentDueDate.getFullYear();
       });
@@ -121,7 +113,8 @@ export function generatePayments(deps: RecurringPaymentDependencies): { generate
   for (const item of allItems) {
     const payments = deps.getPaymentsForItem(item.id);
     for (const payment of payments) {
-      if (payment.status === 'pending' && new Date(payment.dueDate) < now) {
+      // Due today is not overdue yet
+      if (payment.status === 'pending' && new Date(payment.dueDate) < startOfToday) {
         deps.updatePayment(payment.id, { status: 'overdue' });
         overdue++;
       }
