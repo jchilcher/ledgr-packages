@@ -61,6 +61,16 @@ export interface SpendingBaselineOptions {
    * card spending is already counted on the card).
    */
   includeInternalTransfers?: boolean;
+  /**
+   * Per-occurrence amount for variable bills, so a seasonal bill's expected
+   * cost in a past window matches what it really was. Default: item.amount.
+   */
+  amountFor?: (item: RecurringItem, date: Date) => number;
+  /**
+   * Transactions projected some other way (e.g. stock-plan deposits), left
+   * out so they aren't also counted as everyday income or spending.
+   */
+  excludeTransactionIds?: Set<string>;
 }
 
 export interface BaselineCategory {
@@ -259,7 +269,8 @@ function measureWindow(
   items: RecurringItem[],
   evidence: Map<string, boolean>,
   end: Date,
-  days: number
+  days: number,
+  amountFor?: (item: RecurringItem, date: Date) => number
 ): WindowMeasure {
   const start = new Date(end.getTime() - days * DAY_MS);
   const sliceCount = Math.max(1, Math.round(days / SLICE_DAYS));
@@ -306,7 +317,8 @@ function measureWindow(
         const sStart = start.getTime() + i * sliceMs;
         const sEnd = sStart + sliceMs;
         const overlap = Math.max(0, Math.min(sEnd, itemEnd) - Math.max(sStart, itemStart)) / DAY_MS;
-        const expected = (amt * overlap) / period;
+        const sliceAmt = amountFor ? Math.abs(amountFor(item, new Date((sStart + sEnd) / 2))) : amt;
+        const expected = (sliceAmt * overlap) / period;
         if (direction === 'income') slices[i].recIncome += expected;
         else slices[i].recExpenses += expected;
         total += expected;
@@ -320,9 +332,10 @@ function measureWindow(
       );
       for (const occ of occurrences) {
         const s = sliceOf(occ.getTime() + lagMs);
-        if (direction === 'income') slices[s].recIncome += amt;
-        else slices[s].recExpenses += amt;
-        total += amt;
+        const occAmt = amountFor ? Math.abs(amountFor(item, occ)) : amt;
+        if (direction === 'income') slices[s].recIncome += occAmt;
+        else slices[s].recExpenses += occAmt;
+        total += occAmt;
       }
     }
     const key = catKey(direction, item.categoryId ?? null);
@@ -357,6 +370,7 @@ export function calculateSpendingBaseline(
   for (const tx of transactions) {
     if (tx.isHidden || !tx.amount) continue;
     if (tx.isInternalTransfer && !options.includeInternalTransfers) continue;
+    if (options.excludeTransactionIds?.has(tx.id)) continue;
     const date = new Date(tx.date);
     if (isNaN(date.getTime()) || date >= windowEnd) continue;
     if (!earliest || date < earliest) earliest = date;
@@ -380,10 +394,10 @@ export function calculateSpendingBaseline(
   const recentTxs = txs.filter(t => t.date >= evidenceStart);
   const evidence = new Map(activeItems.map(i => [i.id, hasPaymentEvidence(i, recentTxs)]));
 
-  const expenseWindow = measureWindow(txs, activeItems, evidence, windowEnd, effectiveDays);
+  const expenseWindow = measureWindow(txs, activeItems, evidence, windowEnd, effectiveDays, options.amountFor);
   const incomeWindow = incomeDays === effectiveDays
     ? expenseWindow
-    : measureWindow(txs, activeItems, evidence, windowEnd, incomeDays);
+    : measureWindow(txs, activeItems, evidence, windowEnd, incomeDays, options.amountFor);
 
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 

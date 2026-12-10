@@ -162,6 +162,8 @@ describe('spending plan (safe to spend until payday)', () => {
     });
     expect(plan.status).toBe('shortfall');
     expect(plan.headline).toMatch(/short/);
+    // the mortgage on Dec 16 is the first day the balance drops below the cushion
+    expect(plan.breakdown.firstShortDate).toEqual(new Date(2026, 11, 16));
     const risk = buildRiskPlan(plan, 0);
     const byName = Object.fromEntries(risk.items.map(i => [i.description, i]));
     expect(byName['Guard Insurance'].action).toBe('pay');

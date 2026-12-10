@@ -31,6 +31,7 @@ export {
   CashFlowEngine,
   // Enhanced CashFlow
   EnhancedCashFlowDependencies,
+  ForecastExtras,
   projectRecurringItems,
   mergeRecurringAndTrends,
   forecastCashFlowEnhanced,
@@ -431,3 +432,55 @@ export {
   RiskPlanItem,
   RiskAction,
 } from './engines/spending-plan-engine';
+
+export {
+  // Transactions imported more than once
+  planDuplicateRepair,
+  duplicateKey,
+  normalizeDescriptionForDuplicates,
+  DuplicatePlan,
+  DuplicateGroup,
+  DuplicateCandidate,
+  DuplicateMerge,
+} from './engines/duplicate-engine';
+
+export {
+  // Usage-based / seasonal bill amounts
+  buildBillHistory,
+  buildBillEstimator,
+  makeRecurringAmountFn,
+  BillEstimator,
+  BillEstimateKind,
+  BillHistoryPoint,
+  RecurringAmountFn,
+} from './engines/bill-estimate-engine';
+
+export {
+  // Employee stock plan income (RSU vests, ESPP sales)
+  summarizeEquityIncome,
+  findEquityDeposits,
+  findEquityStandInItems,
+  splitEsppDeposits,
+  projectEsppPurchases,
+  ESPP_DISCOUNT,
+  EsppProjection,
+  EQUITY_SOURCE_PATTERN,
+  EquityIncomeSummary,
+  EquityExpected,
+  EquityDeposit,
+} from './engines/equity-income-engine';
+
+export {
+  // RSU vesting schedule (imported from the brokerage)
+  projectRsuDeposits,
+  backtestRsu,
+  withholdingFractions,
+  transferLagDays,
+  priceBand,
+  unvestedSharesByYear,
+  possibleNextGrant,
+  RsuGrant,
+  RsuVest,
+  RsuSchedule,
+  RsuProjectedDeposit,
+} from './engines/rsu-schedule-engine';

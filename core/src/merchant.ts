@@ -10,7 +10,7 @@
 // Leading bank boilerplate (Wells Fargo, Chase, generic POS/ACH prefixes)
 const PREFIXES: RegExp[] = [
   /^(RECURRING PAYMENT|PURCHASE RETURN|PURCHASE|MONEY TRANSFER|NON-WF ATM WITHDRAWAL|ATM WITHDRAWAL|ATM CASH DEPOSIT|EDEPOSIT IN BRANCH\/STORE|BILL PAY|ONLINE TRANSFER)?\s*AUTHORI[ZS]ED ON \d{1,2}\/\d{1,2}\s*/,
-  /^(POS PURCHASE|POS DEBIT|POS|DEBIT CARD PURCHASE|DEBIT CARD|CHECKCARD \d{4}|CHECKCARD|CHECK CARD|VISA DDA PUR|DDA PURCHASE|ACH DEBIT|ACH CREDIT|ACH|PREAUTHORIZED DEBIT|ELECTRONIC PAYMENT|ONLINE PAYMENT)\s+/,
+  /^(POS PURCHASE|POS DEBIT|POS|DEBIT CARD PURCHASE|DEBIT CARD|CHECKCARD \d{4}|CHECKCARD|CHECK CARD|VISA DDA PUR|DDA PURCHASE|ACH DEBIT|ACH CREDIT|ACH|PREAUTHORIZED DEBIT|ELECTRONIC PAYMENT|ONLINE PAYMENT|PURCHASE)\s+/,
   // Payment facilitator prefixes: SQ *, TST*, PY *, SP , PAYPAL *, CASH APP*
   /^(SQ|TST|PY|SP|PP|PAYPAL|IC|DD|CKE|SQU|GOOGLE|APPLE\.COM\/BILL|AMZN MKTP US|CASH APP)\s?\*\s*/,
   /^SP\s+(?=[A-Z])/,
@@ -33,20 +33,23 @@ function stripNoise(description: string): string {
   let s = description.toUpperCase().replace(/\s+/g, ' ').trim();
   for (const re of PREFIXES) s = s.replace(re, '');
   for (const re of SUFFIXES) s = s.replace(re, '');
+  // Card lines end "<MERCHANT> <CITY or PHONE> <STATE>": drop the location
+  // before numbers are stripped, so a phone in the city slot isn't mistaken
+  // for a missing city (which would drop a word of the merchant instead)
+  const raw = s.split(' ');
+  if (raw.length > 2 && US_STATES.has(raw[raw.length - 1])) {
+    raw.pop();
+    const slot = raw[raw.length - 1];
+    if (/\d/.test(slot)) raw.pop();
+    else if (raw.length > 1 && raw[raw.length - 2] !== 'OF') raw.pop();
+    s = raw.join(' ');
+  }
   s = s.replace(/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/g, ' ');   // phone numbers
   s = s.replace(/[#*]\s*\d+/g, ' ');                       // store numbers
   s = s.replace(/\b[A-Z]*\d[\dA-Z-]*\b/g, ' ');            // tokens containing digits (ids, dates)
   s = s.replace(/\.(COM|NET|ORG)\b/g, ' ');
   s = s.replace(/[^A-Z&' ]/g, ' ').replace(/'/g, '');
-  s = s.replace(/\s+/g, ' ').trim();
-  // Trailing "CITY ST": drop the state, and the city word before it
-  const words = s.split(' ');
-  if (words.length > 2 && US_STATES.has(words[words.length - 1])) {
-    words.pop();
-    // ...and the city before it, unless that would leave nothing or break "CITY OF X"
-    if (words.length > 1 && words[words.length - 2] !== 'OF') words.pop();
-  }
-  return words.join(' ');
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -153,16 +156,30 @@ export function merchantNoiseWords(transactions: Array<{ description: string }>)
   return out;
 }
 
+/** Words match when equal, or when one is a truncation of the other ("YOUTUBEPREM" / "YOUTUBE") */
+function wordsMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  return a.length >= 5 && b.length >= 5 && (a.startsWith(b) || b.startsWith(a));
+}
+
+/**
+ * Share of the smaller word set found in the other (0..1), counting
+ * truncated words as matches. Bank descriptions often cut words short.
+ */
+export function sharedWordRatio(a: Iterable<string>, b: Iterable<string>): number {
+  const sa = [...new Set(a)];
+  const sb = [...new Set(b)];
+  if (!sa.length || !sb.length) return 0;
+  const [small, large] = sa.length <= sb.length ? [sa, sb] : [sb, sa];
+  let shared = 0;
+  for (const w of small) if (large.some(x => wordsMatch(w, x))) shared++;
+  return shared / small.length;
+}
+
 /**
  * How similar two descriptions are as merchants (0..1): share of the shorter
  * token set found in the other. "Mortgage" vs "ACME MORTGAGE MTG PYT" -> 1.
  */
-export function merchantSimilarity(a: string, b: string): number {
-  const ta = new Set(merchantTokens(a));
-  const tb = new Set(merchantTokens(b));
-  if (ta.size === 0 || tb.size === 0) return 0;
-  const [small, large] = ta.size <= tb.size ? [ta, tb] : [tb, ta];
-  let shared = 0;
-  for (const w of small) if (large.has(w)) shared++;
-  return shared / small.size;
+export function merchantSimilarity(a: string, b: string, ignore?: Set<string>): number {
+  return sharedWordRatio(merchantTokens(a, ignore), merchantTokens(b, ignore));
 }

@@ -1,5 +1,5 @@
 import type { RecurringItem, RecurringPayment, Transaction } from '../types';
-import { merchantTokens, merchantKey, commonWords, merchantNoiseWords, cleanMerchantName } from '../merchant';
+import { merchantKey, commonWords, merchantNoiseWords, cleanMerchantName, merchantSimilarity } from '../merchant';
 
 export { commonWords };
 import { addRecurringInterval } from './spending-baseline-engine';
@@ -67,13 +67,8 @@ export function nextOccurrenceOnOrAfter(item: Pick<RecurringItem, 'nextOccurrenc
 }
 
 function similarity(itemDescription: string, txDescription: string, ignore: Set<string>): number {
-  const a = new Set(merchantTokens(itemDescription, ignore));
-  const b = new Set(merchantTokens(txDescription, ignore));
-  if (a.size === 0 || b.size === 0) return 0;
-  let shared = 0;
-  for (const w of a) if (b.has(w)) shared++;
-  // Share of the (usually shorter) item name found in the transaction
-  return shared / Math.min(a.size, b.size);
+  // Share of the (usually shorter) item name found in the transaction; truncated words count
+  return merchantSimilarity(itemDescription, txDescription, ignore);
 }
 
 function windowDays(frequency: RecurringItem['frequency']): number {
