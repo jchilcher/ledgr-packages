@@ -31,6 +31,7 @@ export {
   CashFlowEngine,
   // Enhanced CashFlow
   EnhancedCashFlowDependencies,
+  ForecastExtras,
   projectRecurringItems,
   mergeRecurringAndTrends,
   forecastCashFlowEnhanced,
@@ -431,3 +432,151 @@ export {
   RiskPlanItem,
   RiskAction,
 } from './engines/spending-plan-engine';
+
+export {
+  // Transactions imported more than once
+  planDuplicateRepair,
+  duplicateKey,
+  normalizeDescriptionForDuplicates,
+  DuplicatePlan,
+  DuplicateGroup,
+  DuplicateCandidate,
+  DuplicateMerge,
+} from './engines/duplicate-engine';
+
+export {
+  // Usage-based / seasonal bill amounts
+  buildBillHistory,
+  buildBillEstimator,
+  makeRecurringAmountFn,
+  BillEstimator,
+  BillEstimateKind,
+  BillHistoryPoint,
+  RecurringAmountFn,
+} from './engines/bill-estimate-engine';
+
+export {
+  // Employee stock plan income (RSU vests, ESPP sales)
+  summarizeEquityIncome,
+  findEquityDeposits,
+  findEquityStandInItems,
+  splitEsppDeposits,
+  projectEsppPurchases,
+  ESPP_DISCOUNT,
+  DEFAULT_ESPP_TERMS,
+  esppReturnMultiple,
+  buildEquityPattern,
+  equitySourceKey,
+  EsppTerms,
+  EsppProjection,
+  EQUITY_SOURCE_PATTERN,
+  EquityIncomeSummary,
+  EquityExpected,
+  EquityDeposit,
+} from './engines/equity-income-engine';
+
+export {
+  // RSU vesting schedule (imported from the brokerage)
+  projectRsuDeposits,
+  backtestRsu,
+  withholdingFractions,
+  transferLagDays,
+  priceBand,
+  unvestedSharesByYear,
+  possibleNextGrant,
+  buildManualRsuSchedule,
+  ManualGrantInput,
+  RsuGrant,
+  RsuVest,
+  RsuSchedule,
+  RsuProjectedDeposit,
+} from './engines/rsu-schedule-engine';
+
+export {
+  // Public spending benchmarks (BLS Consumer Expenditure Survey), bundled
+  BLS_CE_2025,
+  BENCHMARK_LABELS,
+  benchmarkKeyForCategory,
+  householdSizeKey,
+  BenchmarkKey,
+  HouseholdSizeKey,
+} from './benchmarks/bls-ce-2025';
+
+export {
+  // Ways to get ahead: ranked, quantified suggestions
+  compareToHouseholds,
+  findOpportunities,
+  CategorySpend,
+  HouseholdComparison,
+  Opportunity,
+  OpportunityAction,
+  OpportunityInput,
+} from './engines/opportunities-engine';
+
+export {
+  // Next dollar + financial independence
+  planNextDollar,
+  calculateFreedom,
+  yearsToTarget,
+  GrowthProfile,
+  NextDollarInput,
+  NextDollarStep,
+  StepStatus,
+  Debt,
+  FreedomInput,
+  FreedomResult,
+} from './engines/growth-plan-engine';
+
+export {
+  // Pay and tax checkup
+  payByYear,
+  taxCheckup,
+  sideIncomeSetAside,
+  planW4Adjustment,
+  expectedRefundFromHistory,
+  W4Input,
+  W4Plan,
+  TAX_REFUND_PATTERN,
+  TAX_PAYMENT_PATTERN,
+  PayDeposit,
+  PayYear,
+  TaxCheckup,
+  TaxYearEvidence,
+} from './engines/pay-tax-engine';
+
+export {
+  // Mortgage options
+  amortize,
+  extraPrincipalOptions,
+  refinanceBreakEven,
+  monthlyPayment,
+  AmortizationResult,
+  ExtraPrincipalResult,
+  RefinanceResult,
+} from './engines/mortgage-engine';
+
+export { detectPriceIncrease } from './engines/bill-estimate-engine';
+
+export {
+  // Eat-out swaps: where eating-out money goes, home versions, savings
+  eatOutSwaps,
+  eatOutType,
+  EatOutType,
+  EatOutPlace,
+  EatOutSwaps,
+  EatOutOptions,
+} from './engines/eat-out-engine';
+
+export {
+  // FSA vs HSA: compare two health plans' yearly cost
+  compareHealthPlans,
+  outOfPocket,
+  healthAccountLimits,
+  HEALTH_ACCOUNT_LIMITS,
+  PAYROLL_TAX_RATE,
+  HealthPlan,
+  HealthCompareInput,
+  HealthComparison,
+  HealthPlanResult,
+  HealthYear,
+} from './engines/health-plan-engine';

@@ -1667,6 +1667,74 @@ export class LedgrDatabase {
     return rows.map(this.mapTransaction);
   }
 
+  /** Tables/columns that point at a transaction (foreign keys are not enforced) */
+  private static readonly TRANSACTION_REFERENCES: Array<{ table: string; column: string; unique?: boolean }> = [
+    { table: 'recurring_payments', column: 'transactionId' },
+    { table: 'bill_payments', column: 'transactionId' },
+    { table: 'savings_contributions', column: 'transactionId' },
+    { table: 'receipts', column: 'transactionId' },
+    { table: 'transaction_attachments', column: 'transactionId' },
+    { table: 'transaction_tags', column: 'transactionId', unique: true },
+    { table: 'transaction_reimbursements', column: 'expenseTransactionId', unique: true },
+    { table: 'transaction_reimbursements', column: 'reimbursementTransactionId', unique: true },
+  ];
+
+  private tableExists(table: string): boolean {
+    return !!this.driver.get("SELECT name FROM sqlite_master WHERE type='table' AND name = ?", [table]);
+  }
+
+  /** Ids of transactions that other records point at */
+  getReferencedTransactionIds(): Set<string> {
+    const ids = new Set<string>();
+    const refs = [...LedgrDatabase.TRANSACTION_REFERENCES, { table: 'transaction_splits', column: 'parentTransactionId' }];
+    for (const { table, column } of refs) {
+      if (!this.tableExists(table)) continue;
+      for (const r of this.driver.all<{ id: string | null }>(`SELECT DISTINCT ${column} AS id FROM ${table} WHERE ${column} IS NOT NULL`)) {
+        if (r.id) ids.add(r.id);
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Remove duplicate transactions, keeping one copy. Everything that pointed
+   * at a removed copy is moved to the kept one, and the kept copy takes on
+   * the removed copy's flags/category/notes (see planDuplicateRepair).
+   * All-or-nothing.
+   */
+  mergeDuplicateTransactions(
+    merges: Array<{ keepId: string; removeId: string }>,
+    keeperUpdates: Array<{ id: string; categoryId?: string; categorySource?: string | null; isInternalTransfer?: boolean; isHidden?: boolean; notes?: string }>
+  ): { removed: number } {
+    const refs = LedgrDatabase.TRANSACTION_REFERENCES.filter(r => this.tableExists(r.table));
+    const hasSplits = this.tableExists('transaction_splits');
+    return this.driver.transaction(() => {
+      for (const u of keeperUpdates) {
+        const { id, ...rest } = u;
+        this.updateTransaction(id, rest as Partial<Transaction>);
+      }
+      let removed = 0;
+      for (const { keepId, removeId } of merges) {
+        if (keepId === removeId) continue;
+        for (const { table, column, unique } of refs) {
+          if (unique) {
+            this.driver.run(`UPDATE OR IGNORE ${table} SET ${column} = ? WHERE ${column} = ?`, [keepId, removeId]);
+            this.driver.run(`DELETE FROM ${table} WHERE ${column} = ?`, [removeId]);
+          } else {
+            this.driver.run(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`, [keepId, removeId]);
+          }
+        }
+        if (hasSplits) {
+          const keeperHasSplits = !!this.driver.get('SELECT 1 FROM transaction_splits WHERE parentTransactionId = ?', [keepId]);
+          if (keeperHasSplits) this.driver.run('DELETE FROM transaction_splits WHERE parentTransactionId = ?', [removeId]);
+          else this.driver.run('UPDATE transaction_splits SET parentTransactionId = ? WHERE parentTransactionId = ?', [keepId, removeId]);
+        }
+        removed += this.driver.run('DELETE FROM transactions WHERE id = ?', [removeId]).changes;
+      }
+      return { removed };
+    });
+  }
+
   /** Latest transaction date and count per account (for data freshness) */
   getTransactionDateSummary(): Array<{ accountId: string; latest: number; count: number }> {
     return this.driver.all<{ accountId: string; latest: number; count: number }>(

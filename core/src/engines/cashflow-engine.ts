@@ -25,6 +25,7 @@ import {
   calculateSpendingBaseline,
   SpendingBaseline,
 } from './spending-baseline-engine';
+import type { RecurringAmountFn } from './bill-estimate-engine';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Below this, estimated (non-recurring) flow is flagged as unreliable. */
@@ -208,6 +209,19 @@ export interface EnhancedCashFlowDependencies {
   getTransactions: () => Transaction[];
   getCategories: () => Category[];
   getRecurringItems: () => RecurringItem[];
+  /** Per-occurrence amounts for variable bills (seasonal/usage-based); default: item.amount */
+  getRecurringAmountFn?: () => RecurringAmountFn | undefined;
+  /** Extra expected flows (e.g. stock-plan deposits) for the forecast accounts */
+  getForecastExtras?: (accountIds: string[], start: Date, end: Date) => ForecastExtras | undefined;
+}
+
+export interface ForecastExtras {
+  /** Expected flows that aren't recurring items (projected separately) */
+  flows?: EnhancedProjectedTransaction[];
+  /** Past transactions those flows stand for, kept out of the spending baseline */
+  excludeTransactionIds?: Set<string>;
+  /** Recurring items those flows replace, left out to avoid counting twice */
+  excludeRecurringItemIds?: Set<string>;
 }
 
 /**
@@ -216,7 +230,8 @@ export interface EnhancedCashFlowDependencies {
 export function projectRecurringItems(
   recurringItems: RecurringItem[],
   startDate: Date,
-  endDate: Date
+  endDate: Date,
+  amountFor?: RecurringAmountFn
 ): EnhancedProjectedTransaction[] {
   const projectedTransactions: EnhancedProjectedTransaction[] = [];
 
@@ -229,7 +244,7 @@ export function projectRecurringItems(
       projectedTransactions.push({
         date,
         description: item.description,
-        amount: item.amount,
+        amount: amountFor ? amountFor(item, date) : item.amount,
         categoryId: item.categoryId || null,
         source: 'recurring',
         confidence: 1.0,
@@ -430,7 +445,9 @@ export function forecastCashFlowForAccounts(
   transactions: Transaction[],
   categories: Category[],
   options: ExtendedForecastOptions,
-  lowBalanceThreshold: number = 50000
+  lowBalanceThreshold: number = 50000,
+  amountFor?: RecurringAmountFn,
+  extras?: ForecastExtras
 ): EnhancedCashFlowForecast {
   const { forecastDays, granularity: requestedGranularity } = options;
   const spendingModel = resolveSpendingModel(options);
@@ -449,9 +466,10 @@ export function forecastCashFlowForAccounts(
   const granularity = requestedGranularity || selectGranularity(forecastDays);
 
   const scopedRecurring = recurringItems.filter(
-    item => item.accountId == null || accountIds.has(item.accountId)
+    item => (item.accountId == null || accountIds.has(item.accountId)) && !extras?.excludeRecurringItemIds?.has(item.id)
   );
-  const recurringTxs = projectRecurringItems(scopedRecurring, startDate, endDate);
+  const recurringTxs = projectRecurringItems(scopedRecurring, startDate, endDate, amountFor);
+  const extraTxs = (extras?.flows ?? []).filter(f => f.date >= startDate && f.date <= endDate);
 
   let variableTxs: EnhancedProjectedTransaction[] = [];
   let baseline: SpendingBaseline | null = null;
@@ -477,12 +495,14 @@ export function forecastCashFlowForAccounts(
       lookbackDays: options.lookbackDays,
       includeInternalTransfers: includeTransfers,
       categoryTypes: Object.fromEntries(categories.map(c => [c.id, c.type])),
+      amountFor,
+      excludeTransactionIds: extras?.excludeTransactionIds,
     });
     const categoryNames = new Map(categories.map(c => [c.id, c.name]));
     variableTxs = projectBaselineFlows(baseline, categoryNames, startDate, forecastDays, granularity);
   }
 
-  const allTransactions = [...recurringTxs, ...variableTxs].sort(
+  const allTransactions = [...recurringTxs, ...extraTxs, ...variableTxs].sort(
     (a, b) => a.date.getTime() - b.date.getTime()
   );
 
@@ -773,7 +793,9 @@ export class EnhancedCashFlowEngine {
       this.deps.getTransactions(),
       this.deps.getCategories(),
       options,
-      lowBalanceThreshold
+      lowBalanceThreshold,
+      this.deps.getRecurringAmountFn?.(),
+      this.deps.getForecastExtras?.(ids, new Date(), new Date(Date.now() + (options.forecastDays + 1) * 86400000))
     );
   }
 

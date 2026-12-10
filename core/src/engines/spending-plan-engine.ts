@@ -2,6 +2,7 @@ import type { RecurringItem, BillPriority } from '../types';
 import { projectRecurringItems } from './cashflow-engine';
 import { nextOccurrenceOnOrAfter } from './recurring-maintenance-engine';
 import { cleanMerchantName } from '../merchant';
+import type { RecurringAmountFn } from './bill-estimate-engine';
 
 /**
  * "How much can I spend until payday?"
@@ -50,6 +51,15 @@ export interface SpendingPlanInput {
   categoryNames?: Map<string, string>;
   /** Words to drop from display names (owner name etc.), see commonWords() */
   ignoreWords?: Set<string>;
+  /** Per-occurrence amounts for variable bills; default item.amount */
+  amountFor?: RecurringAmountFn;
+  /** Items whose amount is an estimate (usage-based bills) */
+  variableItemIds?: Set<string>;
+  /**
+   * Recurring items left out of the plan: income that isn't certain, like
+   * stand-ins for stock-plan deposits. It's counted once it arrives.
+   */
+  excludeRecurringItemIds?: Set<string>;
 }
 
 export interface PlanFlow {
@@ -58,6 +68,8 @@ export interface PlanFlow {
   amount: number;
   recurringItemId?: string;
   priority?: BillPriority;
+  /** The amount is an estimate (usage-based bill) */
+  estimated?: boolean;
 }
 
 export interface Payday {
@@ -97,6 +109,8 @@ export interface SpendingPlan {
     cushion: number;
     lowPointDate: Date;
     lowPointBalance: number;
+    /** First day the balance would drop below the cushion (null if it never does) */
+    firstShortDate: Date | null;
   };
   /** Every bill and paycheck in the window (for the risk plan) */
   flows: PlanFlow[];
@@ -161,7 +175,8 @@ export function calculateSpendingPlan(input: SpendingPlanInput): SpendingPlan {
   const accountIds = new Set(input.accounts.map(a => a.id));
   const startingBalance = input.accounts.reduce((s, a) => s + a.balance, 0);
   const active = input.recurringItems.filter(i => i.isActive);
-  const scoped = active.filter(i => i.accountId == null || accountIds.has(i.accountId));
+  const scoped = active.filter(i =>
+    (i.accountId == null || accountIds.has(i.accountId)) && !input.excludeRecurringItemIds?.has(i.id));
 
   // Next paycheck, and the one after it (end of the window)
   const paycheck = findPaycheckItem(scoped);
@@ -192,15 +207,16 @@ export function calculateSpendingPlan(input: SpendingPlanInput): SpendingPlan {
   const itemById = new Map(scoped.map(i => [i.id, i]));
   const flows: PlanFlow[] = [];
   for (const item of scoped) {
-    for (const p of projectRecurringItems([item], addDays(today, 1), addDays(horizonEnd, 1))) {
+    for (const p of projectRecurringItems([item], addDays(today, 1), addDays(horizonEnd, 1), input.amountFor)) {
       const idx = dayIndex(p.date, today);
       if (idx < 1 || idx > horizonDays) continue;
       flows.push({
         date: startOfDay(p.date),
         description: cleanMerchantName(item.description, input.ignoreWords),
-        amount: item.amount,
+        amount: p.amount,
         recurringItemId: item.id,
         priority: item.amount < 0 ? effectivePriority(item, input.categoryNames) : undefined,
+        estimated: input.variableItemIds?.has(item.id) || undefined,
       });
     }
   }
@@ -227,6 +243,7 @@ export function calculateSpendingPlan(input: SpendingPlanInput): SpendingPlan {
   const reserveFrom = nextPayday ? dayIndex(nextPayday.date, today) : horizonDays + 1;
   let balance = startingBalance - overdueTotal;
   let low = balance;
+  let firstShortIdx: number | null = balance < input.cushion ? 0 : null;
   let lowIdx = 0;
   let fi = 0;
   let reserved = 0;
@@ -238,6 +255,7 @@ export function calculateSpendingPlan(input: SpendingPlanInput): SpendingPlan {
     }
     if (d >= reserveFrom) { balance -= daily; reserved += daily; }
     if (balance < low) { low = balance; lowIdx = d; reservedAtLow = reserved; }
+    if (firstShortIdx === null && balance < input.cushion) firstShortIdx = d;
   }
 
   const safeToSpend = Math.round(low - input.cushion);
@@ -283,6 +301,7 @@ export function calculateSpendingPlan(input: SpendingPlanInput): SpendingPlan {
       cushion: input.cushion,
       lowPointDate,
       lowPointBalance: Math.round(low),
+      firstShortDate: firstShortIdx === null ? null : addDays(today, firstShortIdx),
     },
     flows: [...overdue, ...flows],
   };
