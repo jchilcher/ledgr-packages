@@ -484,3 +484,24 @@ export {
   RsuSchedule,
   RsuProjectedDeposit,
 } from './engines/rsu-schedule-engine';
+
+export {
+  // Public spending benchmarks (BLS Consumer Expenditure Survey), bundled
+  BLS_CE_2025,
+  BENCHMARK_LABELS,
+  benchmarkKeyForCategory,
+  householdSizeKey,
+  BenchmarkKey,
+  HouseholdSizeKey,
+} from './benchmarks/bls-ce-2025';
+
+export {
+  // Ways to get ahead: ranked, quantified suggestions
+  compareToHouseholds,
+  findOpportunities,
+  CategorySpend,
+  HouseholdComparison,
+  Opportunity,
+  OpportunityAction,
+  OpportunityInput,
+} from './engines/opportunities-engine';
