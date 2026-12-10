@@ -8,7 +8,7 @@ import { merchantKey } from '../merchant';
  * - Regex pattern (if pattern starts and ends with /)
  */
 export function matchesPattern(description: string, pattern: string): boolean {
-  // Banks pad descriptions with runs of spaces ("APX     SUREPAY"); compare on single spaces
+  // Banks pad descriptions with runs of spaces ("POWER     CO"); compare on single spaces
   const lowerDescription = description.toLowerCase().replace(/\s+/g, ' ');
 
   // Check if pattern is a regex (starts and ends with /)

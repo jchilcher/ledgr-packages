@@ -1,8 +1,8 @@
 /**
- * Eat-out swaps: where eating-out money goes (by place), what a home version
- * of each would be, and what swapping some visits would save. Works from any
- * user's dining transactions; the swap ideas key off common restaurant types,
- * not particular places.
+ * Eat-out swaps: where eating-out money goes (by place) and what swapping some
+ * visits for home cooking would save. Works from any user's dining
+ * transactions. Ideas are short, general facts about a type of food (keyed
+ * off common restaurant types, never particular places), shown on request.
  */
 import { cleanMerchantName, merchantTokens } from '../merchant';
 
@@ -15,23 +15,23 @@ interface TypeRule { type: EatOutType; pattern: RegExp; idea: string }
 /** Checked in order: delivery apps first, since they wrap any restaurant */
 const TYPE_RULES: TypeRule[] = [
   { type: 'delivery', pattern: /\b(DOORDASH|DD ?DOORDASH|UBER ?EATS|GRUBHUB|POSTMATES|SEAMLESS|CAVIAR|INSTACART)\b/i,
-    idea: 'Delivery adds fees, tip and markup (often 30%+). Keep two or three 15-minute meals and a few freezer meals on hand for the nights you would order.' },
+    idea: 'Delivery adds fees, tips and menu markups, often 30% or more over the menu price.' },
   { type: 'coffee', pattern: /\b(COFFEE|COF|COFF|COFFE|CAFE|CAFFE|ESPRESSO|STARBUCKS|DUNKIN|DUTCH BROS|PEETS?|CARIBOU|TIM HORTONS|SCOOTERS|BIGGBY|ROASTERS?|TEA|BOBA)\b/i,
-    idea: 'Cold brew concentrate in the fridge, your usual creamer and a couple of syrups: about $1 a drink. A milk frother covers lattes.' },
+    idea: 'Coffee drinks made at home usually cost about $1 each.' },
   { type: 'mexican', pattern: /\b(CHIPOTLE|QDOBA|MOES|TACO|TACOS|BURRITO|DEL TACO|MEXICAN|CANTINA|TAQUERIA|POLLO)\b/i,
-    idea: 'Batch a bowl kit on Sunday: seasoned chicken, cilantro-lime rice, black beans, salsa. Lunch bowls all week and a bag of freezer burritos, about $3–4 a serving.' },
+    idea: 'Burrito bowls batch-cook well and cost about $3–4 a serving at home.' },
   { type: 'pizza', pattern: /\b(PIZZA|PIZZERIA|LITTLE CAESARS|DOMINOS?|PAPA JOHNS?|PAPA MURPHYS|MARCOS|HUNGRY HOWIES)\b/i,
-    idea: 'Store-bought dough or naan pizzas take 15 minutes. Keep a couple of frozen pizzas for tired nights.' },
+    idea: 'Homemade or frozen pizza usually costs a few dollars a pie.' },
   { type: 'burgers', pattern: /\b(BURGERS?|MCDONALDS|MCDONALD|WENDYS|SONIC|WHATABURGER|IN N OUT|FIVE GUYS|JACK IN THE BOX|CARLS|HARDEES|CULVERS|SHAKE SHACK|SMASHBURGER|ARBYS|WHITE CASTLE|DAIRY QUEEN)\b/i,
-    idea: 'Freezer breakfast sandwiches, smash burgers on the stove, air-fryer fries and nuggets: the same comfort for a fraction of the cost.' },
+    idea: 'Burgers and fries made at home cost roughly a third as much.' },
   { type: 'subs', pattern: /\b(SUBWAY|JIMMY JOHNS|JERSEY MIKES|FIREHOUSE|POTBELLY|SUBS?|DELI|SANDWICH(ES)?|HOAGIES?)\b/i,
-    idea: 'A sub kit for the week: rolls, deli meat, cheese, peppers, oil and vinegar. Packed lunches in five minutes.' },
+    idea: 'Sandwiches made from deli supplies cost about $2–3 each.' },
   { type: 'breakfast', pattern: /\b(FIRST WATCH|IHOP|DENNYS|WAFFLE|BREAKFAST|BRUNCH|EINSTEIN|BAGELS?|PANERA|CRACKER BARREL|EGG|PANCAKE|DONUTS?)\b/i,
-    idea: 'Weekend brunch at home: sheet-pan pancakes, a frittata, oven bacon and potatoes. Bagels and cream cheese for weekdays.' },
+    idea: 'Breakfast dishes are among the cheapest meals to make at home.' },
   { type: 'chicken', pattern: /\b(CHICK FIL A|CHICKFILA|POPEYES|KFC|WINGSTOP|RAISING CANES|CANES|WINGS|CHICKEN|ZAXBYS|BOJANGLES)\b/i,
-    idea: 'Air-fryer chicken tenders or wings with a couple of sauces; a big bag of frozen tenders covers rushed nights.' },
+    idea: 'Oven or air-fried chicken costs roughly a third as much.' },
   { type: 'asian', pattern: /\b(PANDA EXPRESS|PANDA|CHINESE|WOK|PHO|THAI|SUSHI|TERIYAKI|RAMEN|POKE|HIBACHI|NOODLES?|PF CHANGS|PEI WEI)\b/i,
-    idea: 'Stir-fry with a jar sauce or teriyaki over rice; frozen dumplings and fried rice from leftover rice in 15 minutes.' },
+    idea: 'Stir-fries and rice bowls cost about $2–4 a serving at home.' },
 ];
 
 export function eatOutType(description: string): { type: EatOutType; idea: string | null } {

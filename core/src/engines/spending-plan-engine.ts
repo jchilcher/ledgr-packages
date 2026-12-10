@@ -149,7 +149,7 @@ export function findPaycheckItem(items: RecurringItem[]): RecurringItem | null {
   return best;
 }
 
-const ESSENTIAL_WORDS = /\b(mortgage|rent|mtg|loan|insurance|ins|electric|power|water|sewer|gas|utilit|city of|energy|phone|mobile|wireless|internet|childcare|daycare|tuition|student|medical|health|pharmacy|car payment|auto pay|tax)\b/i;
+const ESSENTIAL_WORDS = /\b(mortgage|rent|mtg|loan|insurance|ins|electric|power|water|sewer|gas|utilit|city of|town of|county of|energy|phone|mobile|wireless|internet|childcare|daycare|tuition|student|medical|health|pharmacy|car payment|auto pay|tax)\b/i;
 const ESSENTIAL_CATEGORIES = /mortgage|rent|housing|utilit|insurance|loan|debt|health|medical|education|childcare/i;
 const OPTIONAL_CATEGORIES = /entertainment|subscription|streaming|hobbies|shopping|dining|games/i;
 

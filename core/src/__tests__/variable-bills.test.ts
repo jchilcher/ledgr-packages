@@ -18,12 +18,12 @@ describe('planDuplicateRepair', () => {
   });
 
   it('finds a statement imported twice with different spacing and keeps the copy you edited', () => {
-    const a = row('APX SUREPAY-S1 250121 XXXXX0000', -15600, feb);
-    const b = row('APX              SUREPAY-S1 250121       XXXXX0000', -15600, aug, { categorySource: 'manual', categoryId: 'util' });
+    const a = row('APX SUREPAY-S1 250121 XXXXX0000', -15000, feb);
+    const b = row('APX              SUREPAY-S1 250121       XXXXX0000', -15000, aug, { categorySource: 'manual', categoryId: 'util' });
     const plan = planDuplicateRepair([a, b]);
     expect(plan.summary.rowsToRemove).toBe(1);
     expect(plan.merges).toEqual([{ keepId: b.id, removeId: a.id }]);
-    expect(plan.summary.extraSpending).toBe(15600);
+    expect(plan.summary.extraSpending).toBe(15000);
   });
 
   it('keeps two identical purchases that arrived in one import', () => {
@@ -80,7 +80,7 @@ describe('newer card export format and truncated names', () => {
 });
 
 describe('bill estimates', () => {
-  // Springfield electricity: low in winter, high in summer, a little higher each year
+  // Electricity in a hot climate: low in winter, high in summer, a little higher each year
   const srp: Array<[number, number, number]> = [
     [2024, 6, 29000], [2024, 7, 33500], [2024, 8, 28900], [2024, 9, 23500], [2024, 10, 18900], [2024, 11, 13100],
     [2025, 0, 15600], [2025, 1, 15100], [2025, 2, 14100], [2025, 3, 15400], [2025, 4, 14800], [2025, 5, 22300],

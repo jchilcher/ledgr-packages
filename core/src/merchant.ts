@@ -2,7 +2,7 @@
  * Merchant name normalisation.
  *
  * Bank descriptions bury the merchant in boilerplate, e.g.
- *   "PURCHASE   AUTHORIZED ON 10/30 BURGER KING #1000  SPRINGFIELD AZ S0000000... CARD 0000"
+ *   "PURCHASE   AUTHORIZED ON 10/30 BURGER KING #1000  SPRINGFIELD IL S0000000... CARD 0000"
  * merchantKey() reduces that to a stable grouping key ("BURGER KING") and
  * cleanMerchantName() to something readable ("Burger King").
  */
@@ -104,7 +104,7 @@ export function cleanMerchantName(description: string, ignore?: Set<string>): st
 
 /**
  * Words that appear across many unrelated merchants: usually the account
- * holder's own name on ACH lines, or the home city ("SALEM", "SPRINGFIELD").
+ * holder's own name on ACH lines, or the home city ("SPRINGFIELD", "SALEM").
  * They say nothing about which merchant or category a transaction is.
  */
 export function commonWords(transactions: Array<{ description: string }>): Set<string> {

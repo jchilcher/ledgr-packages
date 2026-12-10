@@ -178,11 +178,11 @@ describe('FSA vs HSA', () => {
 
 describe('W-4 tune-up', () => {
   it('turns a regular refund into bigger paychecks, keeping a cushion', () => {
-    const p = planW4Adjustment({ expectedRefund: 377600, paychecksPerYear: 26 });
+    const p = planW4Adjustment({ expectedRefund: 300000, paychecksPerYear: 26 });
     expect(p.action).toBe('reduce');
-    expect(p.step3).toBe(346500); // 4,195 − 300 cushion, rounded down to $50
-    expect(p.perYear).toBe(346500);
-    expect(p.perPaycheck).toBe(Math.round(346500 / 26));
+    expect(p.step3).toBe(270000); // 3,000 − 300 cushion, rounded down to $50
+    expect(p.perYear).toBe(270000);
+    expect(p.perPaycheck).toBe(Math.round(270000 / 26));
   });
 
   it('removes extra withholding before adding credits', () => {
@@ -199,8 +199,8 @@ describe('W-4 tune-up', () => {
   });
 
   it('plans around the smaller of the last two refunds', () => {
-    const checkup = { years: [{ year: 2025, refunds: 377600, payments: 0 }, { year: 2026, refunds: 600000, payments: 0 }], typicalNetRefund: 0, perMonth: 0, message: '' };
-    expect(expectedRefundFromHistory(checkup)).toBe(377600);
+    const checkup = { years: [{ year: 2025, refunds: 300000, payments: 0 }, { year: 2026, refunds: 500000, payments: 0 }], typicalNetRefund: 0, perMonth: 0, message: '' };
+    expect(expectedRefundFromHistory(checkup)).toBe(300000);
     expect(expectedRefundFromHistory(null)).toBeNull();
   });
 });

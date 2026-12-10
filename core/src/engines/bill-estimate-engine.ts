@@ -10,7 +10,7 @@ import { merchantKey, merchantSimilarity } from '../merchant';
  *
  *  - fixed:    the amount barely changes (mortgage, subscriptions): last amount
  *  - seasonal: same month last year, scaled by how recent bills compare with
- *              a year earlier (Springfield electricity: ~$160 winter, ~$400 summer)
+ *              a year earlier (e.g. electricity in a hot climate: low in winter, high in summer)
  *  - recent:   median of the last 3 bills (drifting, weakly seasonal)
  *
  * On real data the seasonal estimate cut the average error on an electric bill

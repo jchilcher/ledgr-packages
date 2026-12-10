@@ -105,9 +105,9 @@ describe('recurring maintenance', () => {
   });
 
   it('retires long-overdue payments that never showed up, and flags duplicates', () => {
-    const water = item({ description: 'CITY OF SALEM CHECKPYMT', nextOccurrence: new Date(2026, 11, 11), amount: -17400 });
+    const water = item({ description: 'CITY OF SALEM CHECKPYMT', nextOccurrence: new Date(2026, 11, 11), amount: -18000 });
     const water2 = item({ description: 'CITY OF SALEM CHECKPYMT 260108', nextOccurrence: new Date(2026, 11, 10), amount: -23410, accountId: null });
-    const old: RecurringPayment = { id: 'old', recurringItemId: water.id, dueDate: new Date(2026, 5, 11), amount: -17400, status: 'overdue', createdAt: today };
+    const old: RecurringPayment = { id: 'old', recurringItemId: water.id, dueDate: new Date(2026, 5, 11), amount: -18000, status: 'overdue', createdAt: today };
     const plan = planRecurringMaintenance({ items: [water, water2], payments: [old], transactions: [], today });
     expect(plan.stalePaymentIds).toEqual(['old']);
     expect(plan.possibleDuplicates).toHaveLength(1);
