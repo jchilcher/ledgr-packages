@@ -36,6 +36,55 @@ export interface RsuSchedule {
   vests: RsuVest[];
   /** Price per share implied by the export (est. market value / unvested shares), dollars */
   exportPrice: number | null;
+  /** Share of each vest sold for taxes, if the user set it (otherwise learned from paid vests) */
+  withholdingRate?: number | null;
+}
+
+/** One grant entered by hand: how many shares, and how they vest */
+export interface ManualGrantInput {
+  symbol: string;
+  grantDate: Date;
+  /** Shares in the grant */
+  totalShares: number;
+  /** Shares already vested (default 0) */
+  vestedShares?: number;
+  /** First vest date */
+  firstVest: Date;
+  /** Months between vests: 1, 3, 6 or 12 */
+  everyMonths: number;
+  /** Number of vests in total */
+  vestCount: number;
+}
+
+/**
+ * Build a schedule from grants entered by hand, for brokers without a
+ * supported export: shares split evenly across the vests (any remainder on
+ * the last), vests before today counted as already paid.
+ */
+export function buildManualRsuSchedule(
+  grants: ManualGrantInput[],
+  options: { withholdingRate?: number | null; asOf?: Date } = {}
+): RsuSchedule {
+  const asOf = options.asOf ?? new Date();
+  const today = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate());
+  const out: RsuSchedule = { grants: [], vests: [], exportPrice: null, withholdingRate: options.withholdingRate ?? null };
+  grants.forEach((g, i) => {
+    const count = Math.max(1, Math.round(g.vestCount));
+    const total = Math.max(0, Math.round(g.totalShares));
+    const step = Math.max(1, Math.round(g.everyMonths));
+    const per = Math.floor(total / count);
+    const grantNumber = `manual-${i + 1}`;
+    let vested = 0;
+    for (let k = 0; k < count; k++) {
+      const shares = k === count - 1 ? total - per * (count - 1) : per;
+      const date = new Date(g.firstVest.getFullYear(), g.firstVest.getMonth() + k * step, g.firstVest.getDate());
+      const paid = date < today;
+      if (paid) vested += shares;
+      out.vests.push({ grantNumber, date, shares, sharesWithheld: 0, releasePrice: null, paid });
+    }
+    out.grants.push({ grantNumber, symbol: g.symbol.toUpperCase(), grantDate: g.grantDate, granted: total, vested, unvested: total - vested });
+  });
+  return out;
 }
 
 export interface RsuProjectedDeposit {
@@ -62,6 +111,8 @@ export function withholdingFractions(schedule: RsuSchedule): { byGrant: Map<stri
     if (!byGrant.has(v.grantNumber) && v.sharesWithheld > 0) byGrant.set(v.grantNumber, v.sharesWithheld / v.shares);
   }
   const recent = paid.filter(v => v.sharesWithheld > 0).slice(0, 6);
+  const set = schedule.withholdingRate;
+  if (set != null && set >= 0 && set < 1) return { byGrant: new Map(), overall: set };
   const overall = recent.length
     ? recent.reduce((s, v) => s + v.sharesWithheld, 0) / recent.reduce((s, v) => s + v.shares, 0)
     : 0.35;

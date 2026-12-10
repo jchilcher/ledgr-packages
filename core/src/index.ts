@@ -463,6 +463,11 @@ export {
   splitEsppDeposits,
   projectEsppPurchases,
   ESPP_DISCOUNT,
+  DEFAULT_ESPP_TERMS,
+  esppReturnMultiple,
+  buildEquityPattern,
+  equitySourceKey,
+  EsppTerms,
   EsppProjection,
   EQUITY_SOURCE_PATTERN,
   EquityIncomeSummary,
@@ -479,6 +484,8 @@ export {
   priceBand,
   unvestedSharesByYear,
   possibleNextGrant,
+  buildManualRsuSchedule,
+  ManualGrantInput,
   RsuGrant,
   RsuVest,
   RsuSchedule,
@@ -505,3 +512,71 @@ export {
   OpportunityAction,
   OpportunityInput,
 } from './engines/opportunities-engine';
+
+export {
+  // Next dollar + financial independence
+  planNextDollar,
+  calculateFreedom,
+  yearsToTarget,
+  GrowthProfile,
+  NextDollarInput,
+  NextDollarStep,
+  StepStatus,
+  Debt,
+  FreedomInput,
+  FreedomResult,
+} from './engines/growth-plan-engine';
+
+export {
+  // Pay and tax checkup
+  payByYear,
+  taxCheckup,
+  sideIncomeSetAside,
+  planW4Adjustment,
+  expectedRefundFromHistory,
+  W4Input,
+  W4Plan,
+  TAX_REFUND_PATTERN,
+  TAX_PAYMENT_PATTERN,
+  PayDeposit,
+  PayYear,
+  TaxCheckup,
+  TaxYearEvidence,
+} from './engines/pay-tax-engine';
+
+export {
+  // Mortgage options
+  amortize,
+  extraPrincipalOptions,
+  refinanceBreakEven,
+  monthlyPayment,
+  AmortizationResult,
+  ExtraPrincipalResult,
+  RefinanceResult,
+} from './engines/mortgage-engine';
+
+export { detectPriceIncrease } from './engines/bill-estimate-engine';
+
+export {
+  // Eat-out swaps: where eating-out money goes, home versions, savings
+  eatOutSwaps,
+  eatOutType,
+  EatOutType,
+  EatOutPlace,
+  EatOutSwaps,
+  EatOutOptions,
+} from './engines/eat-out-engine';
+
+export {
+  // FSA vs HSA: compare two health plans' yearly cost
+  compareHealthPlans,
+  outOfPocket,
+  healthAccountLimits,
+  HEALTH_ACCOUNT_LIMITS,
+  PAYROLL_TAX_RATE,
+  HealthPlan,
+  HealthCompareInput,
+  HealthComparison,
+  HealthPlanResult,
+  HealthYear,
+} from './engines/health-plan-engine';

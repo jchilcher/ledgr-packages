@@ -21,6 +21,19 @@ import { merchantKey } from '../merchant';
 export const EQUITY_SOURCE_PATTERN =
   /\b(MSPBNA|E\s?\*?\s?TRADE|ETRADE|MORGAN STANLEY|STOCK PLAN|EQUITY ?AWARD|SHAREWORKS|CARTA|COMPUTERSHARE|NETBENEFITS|SCHWAB EQUITY|SCHWAB STOCK)\b/i;
 
+/**
+ * The pattern stock deposits are found with: the built-in broker names plus
+ * any words the user added (e.g. "FIDELITY" or their plan's name). Words are
+ * matched as whole words, case-insensitively.
+ */
+export function buildEquityPattern(extraWords: string[] = []): RegExp {
+  const words = extraWords.map(w => w.trim()).filter(w => w.length >= 2)
+    .map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'));
+  if (!words.length) return EQUITY_SOURCE_PATTERN;
+  // Lookarounds instead of \b so words ending in punctuation still match
+  return new RegExp(`${EQUITY_SOURCE_PATTERN.source}|(?<![A-Za-z0-9])(?:${words.join('|')})(?![A-Za-z0-9])`, 'i');
+}
+
 export interface EquityDeposit {
   id: string;
   accountId: string;
@@ -47,6 +60,8 @@ export interface EquityExpected {
 
 export interface EquityIncomeSummary {
   source: string;
+  /** Every source counted (keys), largest first */
+  sources: string[];
   accountId: string;
   deposits: EquityDeposit[];
   /** Received in the last 12 months / the 12 before (positive cents; null if not enough history) */
@@ -71,17 +86,24 @@ const monthIndex = (d: Date) => d.getFullYear() * 12 + d.getMonth();
 /** Stock-plan deposits: incoming transfers from a brokerage, imported-twice copies collapsed */
 export function findEquityDeposits(
   transactions: Array<Pick<Transaction, 'id' | 'accountId' | 'date' | 'amount' | 'description' | 'isHidden'>>,
-  pattern: RegExp = EQUITY_SOURCE_PATTERN
-): { source: string; deposits: EquityDeposit[] } | null {
+  pattern: RegExp = EQUITY_SOURCE_PATTERN,
+  excludeSources: string[] = []
+): { source: string; sources: string[]; deposits: EquityDeposit[] } | null {
+  const excluded = new Set(excludeSources.map(s => s.toLowerCase()));
   const bySource = new Map<string, EquityDeposit[]>();
+  const labels = new Map<string, string>();
   for (const t of transactions) {
     if (t.isHidden || t.amount <= 0 || !pattern.test(t.description)) continue;
-    const key = merchantKey(t.description) || t.description.toUpperCase();
+    const key = equitySourceKey(t.description);
+    if (excluded.has(key)) continue;
+    if (!labels.has(key)) labels.set(key, merchantKey(t.description) || t.description.toUpperCase());
     const list = bySource.get(key) ?? [];
     list.push({ id: t.id, accountId: t.accountId, date: new Date(t.date), amount: t.amount });
     bySource.set(key, list);
   }
-  let best: { source: string; deposits: EquityDeposit[] } | null = null;
+  // Every source with a real history counts (RSUs and an ESPP can arrive
+  // from different brokers); the one with the most deposits names the card
+  const found: Array<{ source: string; deposits: EquityDeposit[] }> = [];
   for (const [source, list] of bySource) {
     const sorted = list.sort((a, b) => a.date.getTime() - b.date.getTime());
     const deduped: EquityDeposit[] = [];
@@ -90,9 +112,20 @@ export function findEquityDeposits(
       if (prev && prev.amount === d.amount && d.date.getTime() - prev.date.getTime() < 5 * DAY_MS) continue;
       deduped.push(d);
     }
-    if (deduped.length >= 4 && (!best || deduped.length > best.deposits.length)) best = { source, deposits: deduped };
+    if (deduped.length >= 4) found.push({ source, deposits: deduped });
   }
-  return best;
+  if (!found.length) return null;
+  found.sort((a, b) => b.deposits.length - a.deposits.length);
+  return {
+    source: labels.get(found[0].source) ?? found[0].source,
+    sources: found.map(f => f.source),
+    deposits: found.flatMap(f => f.deposits).sort((a, b) => a.date.getTime() - b.date.getTime()),
+  };
+}
+
+/** Key a stock-deposit source is grouped (and excluded) by */
+export function equitySourceKey(description: string): string {
+  return (merchantKey(description) || description.toUpperCase()).toLowerCase();
 }
 
 function sumBetween(deposits: EquityDeposit[], start: Date, end: Date): number {
@@ -160,9 +193,9 @@ function forecastFrom(deposits: EquityDeposit[], asOf: Date, months: number) {
 
 export function summarizeEquityIncome(
   transactions: Array<Pick<Transaction, 'id' | 'accountId' | 'date' | 'amount' | 'description' | 'isHidden'>>,
-  options: { asOf?: Date; months?: number; pattern?: RegExp } = {}
+  options: { asOf?: Date; months?: number; pattern?: RegExp; excludeSources?: string[] } = {}
 ): EquityIncomeSummary | null {
-  const found = findEquityDeposits(transactions, options.pattern);
+  const found = findEquityDeposits(transactions, options.pattern, options.excludeSources);
   if (!found) return null;
   const asOf = options.asOf ?? new Date();
   const months = options.months ?? 12;
@@ -185,6 +218,7 @@ export function summarizeEquityIncome(
 
   return {
     source: found.source,
+    sources: found.sources,
     accountId,
     deposits: found.deposits,
     last12: f.last12,
@@ -203,8 +237,24 @@ export function summarizeEquityIncome(
 // ESPP purchases
 // ---------------------------------------------------------------------------
 
-/** ESPP discount on the lower of the offering-start and purchase-date prices */
+/** Default ESPP discount (the most common plan design; each plan sets its own, up to 15%) */
 export const ESPP_DISCOUNT = 0.15;
+
+/** ESPP plan terms; every plan sets its own */
+export interface EsppTerms {
+  /** Discount off the purchase price, 0..0.15 (default 0.15) */
+  discount: number;
+  /** Price is the lower of the offering-start and purchase-date prices (default true) */
+  lookback: boolean;
+}
+
+export const DEFAULT_ESPP_TERMS: EsppTerms = { discount: ESPP_DISCOUNT, lookback: true };
+
+/** What each contributed dollar is worth when sold right after purchase, before tax (at least) */
+export function esppReturnMultiple(discount: number): number {
+  const d = Math.min(0.5, Math.max(0, discount));
+  return 1 / (1 - d);
+}
 
 /** ESPP purchases are the largest stock-plan deposits; vests and small transfers fall below this share of the largest */
 const ESPP_SIZE_SHARE = 0.6;
@@ -256,14 +306,15 @@ export function splitEsppDeposits(deposits: EquityDeposit[], asOf: Date = new Da
  */
 export function projectEsppPurchases(
   deposits: EquityDeposit[],
-  options: { asOf?: Date; contributionPerPeriod?: number | null; months?: number } = {}
+  options: { asOf?: Date; contributionPerPeriod?: number | null; months?: number; terms?: Partial<EsppTerms> } = {}
 ): EsppProjection | null {
+  const terms = { ...DEFAULT_ESPP_TERMS, ...(options.terms ?? {}) };
   const asOf = options.asOf ?? new Date();
   const { purchases, purchaseMonths } = splitEsppDeposits(deposits, asOf);
   const past = purchases.filter(p => p.date <= asOf).sort((a, b) => a.date.getTime() - b.date.getTime());
   if (past.length < 2 || purchaseMonths.length === 0) return null;
 
-  const floorMultiple = 1 / (1 - ESPP_DISCOUNT);
+  const floorMultiple = esppReturnMultiple(terms.discount);
   const lastTwo = past.slice(-2).map(p => p.amount);
   const entered = options.contributionPerPeriod && options.contributionPerPeriod > 0 ? options.contributionPerPeriod : null;
 
@@ -297,10 +348,12 @@ export function projectEsppPurchases(
     upcoming.push({
       date,
       expected: expectedPerPurchase,
-      // The discount is guaranteed; a falling price can't push below the floor,
-      // a rising one adds to it
+      // Sold right away, the discount is locked in. With a lookback a rising
+      // price adds to it; without one the payout is close to the floor.
       low: Math.round(expectedPerPurchase * 0.95),
-      high: Math.round(Math.max(expectedPerPurchase * 1.3, Math.max(...lastTwo) * 1.1)),
+      high: terms.lookback
+        ? Math.round(Math.max(expectedPerPurchase * 1.3, Math.max(...lastTwo) * 1.1))
+        : Math.round(expectedPerPurchase * 1.08),
       lastYear: 0,
       kind: 'espp',
     });
@@ -315,12 +368,13 @@ export function projectEsppPurchases(
  */
 export function findEquityStandInItems(
   items: Array<Pick<RecurringItem, 'id' | 'description' | 'amount' | 'frequency' | 'isActive'>>,
-  deposits: EquityDeposit[]
+  deposits: EquityDeposit[],
+  pattern: RegExp = EQUITY_SOURCE_PATTERN
 ): string[] {
   return items
     .filter(i => i.isActive && i.amount > 0)
     .filter(i =>
-      EQUITY_SOURCE_PATTERN.test(i.description) ||
+      pattern.test(i.description) ||
       /\b(bonus|stocks?|rsu|espp|vest(ing)?|equity|shares?)\b/i.test(i.description) && ['yearly', 'quarterly'].includes(i.frequency) ||
       (['yearly', 'quarterly'].includes(i.frequency) && deposits.some(d => Math.abs(d.amount - i.amount) <= Math.max(100, i.amount * 0.02)))
     )

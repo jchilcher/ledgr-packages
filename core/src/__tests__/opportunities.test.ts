@@ -44,7 +44,7 @@ describe('ways to get ahead', () => {
     householdSize: 3,
     savings: [{ name: 'Savings', balance: 729000, interestLast12: 100 }],
     highYieldRate: 0.04,
-    espp: { paychecksPerYear: 26 },
+    espp: { paychecksPerYear: 26, discount: 0.15 },
     uncategorizedMonthly: 69000,
     subscriptionsMonthly: 16000,
     excludedMonthly: 80000,

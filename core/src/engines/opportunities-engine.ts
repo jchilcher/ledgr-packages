@@ -75,11 +75,17 @@ export interface OpportunityInput {
   /** Assumed high-yield savings rate, e.g. 0.04 */
   highYieldRate: number;
   /** ESPP purchases per year and paychecks per year, if an ESPP was found */
-  espp: { paychecksPerYear: number } | null;
+  espp: { paychecksPerYear: number; discount: number } | null;
   uncategorizedMonthly: number;
   subscriptionsMonthly: number;
   /** Categories that are spending money but not consumption (Transfer, Savings...), excluded from totals */
   excludedMonthly: number;
+  /** Fixed-price bills whose price went up */
+  priceIncreases?: Array<{ name: string; previous: number; current: number; since: Date; perYear: number }>;
+  /** Insurance / internet / phone bills worth comparing yearly (annual cost, cents) */
+  shopAround?: Array<{ name: string; annualCost: number }>;
+  /** Card interest charged in the last 6 months (cents) */
+  cardInterestLast6?: number;
 }
 
 const DISCRETIONARY: BenchmarkKey[] = ['foodAway', 'foodHome', 'apparel', 'entertainment', 'personalCare'];
@@ -159,19 +165,54 @@ export function findOpportunities(input: OpportunityInput): Opportunity[] {
   }
 
   // 4. ESPP: a guaranteed return on every extra dollar contributed
-  if (input.espp) {
+  if (input.espp && input.espp.discount > 0) {
     const extraPerPaycheck = 10000;
-    const gain = Math.round(extraPerPaycheck * input.espp.paychecksPerYear * (1 / 0.85 - 1));
+    const multiple = 1 / (1 - input.espp.discount);
+    const gain = Math.round(extraPerPaycheck * input.espp.paychecksPerYear * (multiple - 1));
     out.push({
       id: 'espp',
-      title: 'Your ESPP pays about 17.6% on what you put in',
-      detail: `You buy at a 15% discount and sell right away, so each dollar contributed comes back as about $1.18 before tax. If you're below your plan's limit and the cash flow allows, every extra $100 a paycheck adds about ${money(gain)} a year.`,
+      title: `Your ESPP pays about ${((multiple - 1) * 100).toFixed(1)}% on what you put in`,
+      detail: `You buy at a ${Math.round(input.espp.discount * 100)}% discount, so if you sell right away each dollar contributed comes back as about $${multiple.toFixed(2)} before tax. If you're below your plan's limit and the cash flow allows, every extra $100 a paycheck adds about ${money(gain)} a year.`,
       annualImpact: gain,
       action: { type: 'none' },
     });
   }
 
-  // 5. Visibility: spending you can't see, subscriptions
+  // 5. Bills that went up, and bills worth shopping around once a year
+  for (const inc of input.priceIncreases ?? []) {
+    out.push({
+      id: `price-${inc.name}`,
+      title: `${inc.name} went up ${Math.round((inc.current / inc.previous - 1) * 100)}%`,
+      detail: `From ${money(inc.previous)} to ${money(inc.current)} since ${inc.since.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}: ${money(inc.perYear)} a year more. Worth checking for a cheaper plan, or whether you still use it.`,
+      annualImpact: null,
+      action: { type: 'none' },
+    });
+  }
+  for (const bill of input.shopAround ?? []) {
+    if (bill.annualCost < 30000) continue;
+    out.push({
+      id: `shop-${bill.name}`,
+      title: `Compare ${bill.name} once a year (${money(bill.annualCost)} a year)`,
+      detail: 'Prices for insurance, internet and phone plans creep up for existing customers. Getting two or three quotes each year often saves 10–20%.',
+      annualImpact: Math.round(bill.annualCost * 0.1),
+      action: { type: 'none' },
+    });
+  }
+
+  // 6. Rewards on spending you already do (only if cards are paid in full)
+  const everyday = input.comparison.filter(r => r.key === 'foodAway' || r.key === 'foodHome').reduce((s, r) => s + r.yours, 0);
+  if (input.cardInterestLast6 === 0 && everyday >= 50000) {
+    const perYear = Math.round(everyday * 12 * 0.03);
+    out.push({
+      id: 'rewards',
+      title: 'Earn rewards on groceries and eating out',
+      detail: `You spend about ${money(everyday)} a month on food. A card paying around 3% back in those categories would return about ${money(perYear)} a year, but only if it's paid in full every month (any interest wipes it out).`,
+      annualImpact: perYear,
+      action: { type: 'none' },
+    });
+  }
+
+  // 7. Visibility: spending you can't see, subscriptions
   if (input.uncategorizedMonthly >= 10000) {
     out.push({
       id: 'uncategorized',
@@ -191,7 +232,7 @@ export function findOpportunities(input: OpportunityInput): Opportunity[] {
     });
   }
 
-  // 6. Safety net
+  // 8. Safety net
   const essentials = input.comparison
     .filter(r => ['shelter', 'utilities', 'foodHome', 'healthcare', 'transportation'].includes(r.key))
     .reduce((s, r) => s + r.yours, 0);

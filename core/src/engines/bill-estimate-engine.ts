@@ -182,6 +182,31 @@ export function buildBillEstimator(history: BillHistoryPoint[], frequency: Recur
   };
 }
 
+/**
+ * A fixed-price bill whose latest charges went up: compares the latest
+ * payment with the typical earlier price. Usage-based bills (which move with
+ * the seasons) should not be passed here.
+ */
+export function detectPriceIncrease(history: BillHistoryPoint[]): { previous: number; current: number; since: Date; change: number } | null {
+  if (history.length < 4) return null;
+  const latest = history[history.length - 1];
+  const before = history[history.length - 2];
+  // A price change holds: the last two payments are at the new price
+  if (Math.abs(latest.amount - before.amount) > latest.amount * 0.02) return null;
+  const earlier = history.slice(Math.max(0, history.length - 8), history.length - 2);
+  if (!earlier.length) return null;
+  // The price before the change: the most common earlier amount
+  const counts = new Map<number, number>();
+  for (const p of earlier) counts.set(p.amount, (counts.get(p.amount) ?? 0) + 1);
+  const previous = [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
+  const change = (latest.amount - previous) / previous;
+  if (latest.amount - previous < 100 || change < 0.05) return null;
+  // When the new price started
+  let since = latest.date;
+  for (let i = history.length - 1; i >= 0 && history[i].amount >= latest.amount * 0.98; i--) since = history[i].date;
+  return { previous, current: latest.amount, since, change };
+}
+
 /** Signed amount for an occurrence of an item, from a map of estimators by item id */
 export type RecurringAmountFn = (item: Pick<RecurringItem, 'id' | 'amount'>, date: Date) => number;
 
