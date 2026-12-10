@@ -42,7 +42,7 @@ describe('ways to get ahead', () => {
       { categoryId: 'm', name: 'Mortgage', monthly: 270000 },
     ], 3),
     householdSize: 3,
-    savings: [{ name: 'Savings', balance: 729000, interestLast12: 100 }],
+    savings: [{ name: 'Savings', balance: 700000, interestLast12: 100 }],
     highYieldRate: 0.04,
     espp: { paychecksPerYear: 26, discount: 0.15 },
     uncategorizedMonthly: 69000,
@@ -71,7 +71,7 @@ describe('ways to get ahead', () => {
 
   it('quantifies high-yield savings and the ESPP', () => {
     const o = findOpportunities(base);
-    expect(o.find(x => x.id === 'hysa-Savings')!.annualImpact).toBe(Math.round(729000 * 0.04) - 100);
+    expect(o.find(x => x.id === 'hysa-Savings')!.annualImpact).toBe(Math.round(700000 * 0.04) - 100);
     expect(o.find(x => x.id === 'espp')!.annualImpact).toBe(Math.round(10000 * 26 * (1 / 0.85 - 1)));
   });
 

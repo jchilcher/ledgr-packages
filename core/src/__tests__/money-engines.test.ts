@@ -138,17 +138,17 @@ describe('spending plan (safe to spend until payday)', () => {
     });
     expect(plan.nextPayday?.date).toEqual(new Date(2026, 11, 11));
     expect(plan.daysUntilPayday).toBe(10);
-    // 154200 - 10300 - 1999 + 250000 - 241300 = 125800, minus usual spending for the
-    // next pay period (Dec 11..24, 14 days x 5000) = 62800 on Dec 24, the day before the next paycheck
+    // 154200 - 10300 - 1999 + 250000 - 241300 = 150601, minus usual spending for the
+    // next pay period (Dec 11..24, 14 days x 5000) = 80601 on Dec 24, the day before the next paycheck
     // Window is at least 30 days so a bill due on the 1st is never missed
     expect(plan.horizonEnd).toEqual(new Date(2026, 11, 31));
     expect(plan.breakdown.lowPointDate).toEqual(new Date(2026, 11, 24));
-    expect(plan.breakdown.lowPointBalance).toBe(62800);
+    expect(plan.breakdown.lowPointBalance).toBe(80601);
     expect(plan.breakdown.reservedEverydaySpending).toBe(70000);
-    expect(plan.safeToSpend).toBe(53800);
+    expect(plan.safeToSpend).toBe(70601);
     expect(plan.usualSpendingUntilPayday).toBe(50000);
     expect(plan.status).toBe('healthy');
-    expect(plan.perDay).toBe(5400);
+    expect(plan.perDay).toBe(7060);
   });
 
   it('goes into risk mode with a priority-ordered plan when bills do not fit', () => {

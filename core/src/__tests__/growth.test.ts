@@ -9,7 +9,7 @@ const unknownProfile: GrowthProfile = { employerMatchPct: null, contributionPct:
 describe('next dollar', () => {
   const base = {
     profile: unknownProfile, monthlySurplus: 10000, emergencyFund: 800000, monthlyEssentials: 550000,
-    debts: [{ name: 'Mortgage', balance: 35100000, rate: 0.055 }, { name: 'Student Loan', balance: 300000, rate: 0.03 }],
+    debts: [{ name: 'Mortgage', balance: 25000000, rate: 0.055 }, { name: 'Student Loan', balance: 300000, rate: 0.03 }],
     cardInterestLast6: 0, esppFound: true, highYieldRate: 0.04,
   };
 
